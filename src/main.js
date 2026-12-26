@@ -204,13 +204,19 @@ const home = {
 };
 const gunCtx = ui.gunPreview.getContext('2d');
 let previewWeapon = -1;
+let previewReload = null; // 上次绘制的换弹进度（null = 未在换弹）
 let shownKills = -1;
 let shownDeaths = -1;
 
+// HUD 左下角大武器贴图：换枪或换弹进度变化时重绘（换弹时同步播放换弹动画）
 function drawWeaponPreview() {
-  if (previewWeapon === local.weapon) return;
+  const w = WEAPONS[local.weapon];
+  const reloading = local.alive && local.reloadT > 0 && w.reload > 0;
+  const rk = reloading ? Math.min(1, Math.max(0, 1 - local.reloadT / w.reload)) : null;
+  if (previewWeapon === local.weapon && previewReload === rk) return;
   previewWeapon = local.weapon;
-  drawGunIcon(gunCtx, WEAPONS[local.weapon].id, local.palette, ui.gunPreview.width, ui.gunPreview.height);
+  previewReload = rk;
+  drawGunIcon(gunCtx, w.id, local.palette, ui.gunPreview.width, ui.gunPreview.height, rk == null ? {} : { reloadK: rk });
 }
 
 // 主 / 副武器槽位：贴图（按武器缓存重绘）、名称、余弹与当前激活高亮
@@ -372,6 +378,7 @@ function createSession(def) {
   match.autoReload = settings.autoReload;
   wasAlive = local.alive;
   previewWeapon = -1;
+  previewReload = null;
   for (const s of Object.values(slotEls)) {
     s.shownWeapon = -1;
     s.btn.classList.remove('active', 'empty');

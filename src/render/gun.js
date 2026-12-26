@@ -1,5 +1,7 @@
-// 枪械模型绘制：四把枪各自独立的程序化造型（无贴图）
+// 枪械模型绘制：13 把枪各自独立的程序化造型（无贴图）
 // 本地坐标：握把为原点，+x 沿瞄准方向，+y 向下；与 weapons.js 的 muzzle / muzzleY 对应
+// 换弹动画：drawGun 接收 opts.reloadK（0..1 换弹进度，未换弹不传）。整枪先下沉前倾，再按枪型做
+// 弹匣 / 弹箱 / 电池 / 弹头 / 燃料罐 / 能量瓶 / 冰罐的取出与装入；霰弹枪拉护木、左轮转转轮。假手动作在 stickman.js。
 import { TAU } from '../core/math.js';
 import { WEAPONS } from '../game/weapons.js';
 
@@ -18,8 +20,104 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// ---------- 换弹动画姿势（k = 0..1 换弹进度；null / undefined 表示未在换弹） ----------
+function smoothRange(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// 换弹时枪身下沉前倾幅度（0..1）：起手压下、快结束时抬回
+export function reloadDip(k) {
+  if (typeof k !== 'number') return 0;
+  return smoothRange(0.02, 0.2, k) * (1 - smoothRange(0.82, 0.98, k));
+}
+
+// 换弹时枪口向下压的旋转角（弧度，本地坐标顺时针为正）
+export function reloadGunRot(k) {
+  return reloadDip(k) * 0.46;
+}
+
+// 可拆卸部件（弹匣 / 弹箱 / 电池 / 燃料罐…）的通用姿态：
+// 8%~36% 从整机脱出并淡出 → 36%~46% 空档 → 46%~74% 新件从下方滑入归位，其余时间在原位
+function magPose(k, dropX = -3.5, dropY = 17, outA = 0.08, outB = 0.36, inA = 0.46, inB = 0.74) {
+  if (typeof k !== 'number') return null;
+  if (k < outB) {
+    const t = smoothRange(outA, outB, k);
+    return { dx: dropX * t, dy: dropY * t, rot: 0.34 * t, alpha: 1 - smoothRange(outB - 0.1, outB, k) };
+  }
+  if (k < inA) return { dx: 0, dy: 0, rot: 0, alpha: 0 };
+  if (k < inB) {
+    const t = 1 - smoothRange(inA, inB, k);
+    return { dx: dropX * 0.55 * t, dy: dropY * 0.9 * t, rot: 0.22 * t, alpha: 1 };
+  }
+  return { dx: 0, dy: 0, rot: 0, alpha: 1 };
+}
+
+// 围绕部件口 pivot 应用姿态；返回 false 表示这一帧部件完全淡出不用画（调用方负责 save / restore）
+function applyPartPose(ctx, m, px, py) {
+  if (!m) return true;
+  if (m.alpha <= 0.01) return false;
+  if (m.dx || m.dy || m.rot) {
+    ctx.translate(px + m.dx, py + m.dy);
+    ctx.rotate(m.rot);
+    ctx.translate(-px, -py);
+  }
+  ctx.globalAlpha *= m.alpha;
+  return true;
+}
+
+// 没有独立弹匣造型的枪（手枪 / 脉冲手枪，弹匣在握把里）：在握把底部补一个会抽出、插入的弹匣块
+function drawLooseMag(ctx, pal, k, x, y, w, h) {
+  if (typeof k !== 'number') return;
+  const m = magPose(k, -2.5, 15, 0.1, 0.36, 0.48, 0.74);
+  if (!m || m.alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha *= m.alpha;
+  ctx.translate(x + m.dx, y + m.dy);
+  ctx.rotate(m.rot);
+  ctx.fillStyle = pal.gunBody;
+  rr(ctx, -w / 2, 0, w, h, 0.9);
+  ctx.fill();
+  ctx.strokeStyle = pal.gunEdge;
+  ctx.lineWidth = 1;
+  rr(ctx, -w / 2, 0, w, h, 0.9);
+  ctx.stroke();
+  ctx.fillStyle = pal.gunAccent;
+  rr(ctx, -w / 2 + 0.9, h - 2.2, w - 1.8, 1.6, 0.7);
+  ctx.fill();
+  ctx.restore();
+}
+
+// 霰弹枪泵动护木的位移：换弹过程中前后拉两次（先向后退，再推回）
+function pumpPose(k) {
+  if (typeof k !== 'number') return 0;
+  for (const [a, b] of [[0.12, 0.46], [0.56, 0.9]]) {
+    if (k > a && k < b) {
+      const t = (k - a) / (b - a);
+      const s = t < 0.42 ? smoothRange(0, 0.42, t) : 1 - smoothRange(0.42, 1, t);
+      return -6.2 * s;
+    }
+  }
+  return 0;
+}
+
+// 换弹时整件沿某方向滑出淡出、再从同方向滑入归位（弹头 / 燃料罐 / 能量瓶 / 冷却罐 / 转轮）
+function slidePose(k, dx, dy, rot = 0, outB = 0.36, inA = 0.46, inB = 0.76) {
+  if (typeof k !== 'number') return null;
+  if (k < outB) {
+    const t = smoothRange(0.08, outB, k);
+    return { dx: dx * t, dy: dy * t, rot: rot * t, alpha: 1 - smoothRange(outB - 0.1, outB, k) };
+  }
+  if (k < inA) return { dx: 0, dy: 0, rot: 0, alpha: 0 };
+  if (k < inB) {
+    const t = 1 - smoothRange(inA, inB, k);
+    return { dx: dx * t, dy: dy * t, rot: rot * t, alpha: 1 };
+  }
+  return { dx: 0, dy: 0, rot: 0, alpha: 1 };
+}
+
 // ---------- 突击步枪：长枪管 + 弧形弹匣 + 伸缩托 ----------
-function drawRifle(ctx, pal) {
+function drawRifle(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 枪托
   ctx.fillStyle = body;
@@ -58,23 +156,27 @@ function drawRifle(ctx, pal) {
   ctx.fillStyle = edge;
   rr(ctx, 27, -4.8, 3.2, 3, 0.8);
   ctx.fill();
-  // 弹匣（弧形）
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.moveTo(3.5, 4);
-  ctx.lineTo(10.5, 4);
-  ctx.lineTo(8.2, 13.6);
-  ctx.quadraticCurveTo(7.4, 15, 5.8, 14.4);
-  ctx.lineTo(1.6, 12.8);
-  ctx.quadraticCurveTo(1.2, 12.4, 1.6, 11.4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = acc;
-  rr(ctx, 2.2, 12.2, 5.6, 1.6, 0.8);
-  ctx.fill();
+  // 弹匣（弧形；换弹时先抽出下落，再从下方推入）
+  ctx.save();
+  if (applyPartPose(ctx, magPose(k), 6, 4)) {
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(3.5, 4);
+    ctx.lineTo(10.5, 4);
+    ctx.lineTo(8.2, 13.6);
+    ctx.quadraticCurveTo(7.4, 15, 5.8, 14.4);
+    ctx.lineTo(1.6, 12.8);
+    ctx.quadraticCurveTo(1.2, 12.4, 1.6, 11.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = acc;
+    rr(ctx, 2.2, 12.2, 5.6, 1.6, 0.8);
+    ctx.fill();
+  }
+  ctx.restore();
   // 握把
   ctx.fillStyle = body;
   ctx.beginPath();
@@ -108,7 +210,7 @@ function drawRifle(ctx, pal) {
 }
 
 // ---------- 霰弹枪：双管 + 木托 + 泵动护木 ----------
-function drawShotgun(ctx, pal) {
+function drawShotgun(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 木托（含握颈）
   ctx.fillStyle = WOOD;
@@ -154,7 +256,9 @@ function drawShotgun(ctx, pal) {
   ctx.fillStyle = edge;
   rr(ctx, 8, 0.8, 25, 3.4, 1.5);
   ctx.fill();
-  // 泵动护木（木）
+  // 泵动护木（木；换弹时前后拉动两次）
+  ctx.save();
+  ctx.translate(pumpPose(k), 0);
   ctx.fillStyle = WOOD;
   rr(ctx, 14, -1.2, 13, 6.8, 2.4);
   ctx.fill();
@@ -170,6 +274,7 @@ function drawShotgun(ctx, pal) {
     ctx.lineTo(16.5 + i * 3.4, 4.6);
     ctx.stroke();
   }
+  ctx.restore();
   // 准星珠
   ctx.fillStyle = acc;
   ctx.beginPath();
@@ -182,7 +287,7 @@ function drawShotgun(ctx, pal) {
 }
 
 // ---------- 手枪：短套筒 + 斜握把 ----------
-function drawPistol(ctx, pal) {
+function drawPistol(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 握把
   ctx.fillStyle = body;
@@ -244,10 +349,12 @@ function drawPistol(ctx, pal) {
   ctx.moveTo(-6, -5.2);
   ctx.lineTo(16.5, -5.2);
   ctx.stroke();
+  // 换弹：握把式弹匣抽出 / 推入
+  drawLooseMag(ctx, pal, k, -3.4, 9.8, 5.6, 8.6);
 }
 
 // ---------- 狙击枪：长枪管 + 瞄准镜 + 制退器 + 两脚架 ----------
-function drawSniper(ctx, pal) {
+function drawSniper(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 枪托
   ctx.fillStyle = body;
@@ -315,14 +422,18 @@ function drawSniper(ctx, pal) {
   ctx.beginPath();
   ctx.arc(13.9, -8.4, 0.6, 0, TAU);
   ctx.fill();
-  // 弹匣
-  ctx.fillStyle = body;
-  rr(ctx, 1, 3.6, 6, 6.4, 1.4);
-  ctx.fill();
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  rr(ctx, 1, 3.6, 6, 6.4, 1.4);
-  ctx.stroke();
+  // 弹匣（换弹时抽出 / 推入）
+  ctx.save();
+  if (applyPartPose(ctx, magPose(k, -3, 16), 4, 4)) {
+    ctx.fillStyle = body;
+    rr(ctx, 1, 3.6, 6, 6.4, 1.4);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    rr(ctx, 1, 3.6, 6, 6.4, 1.4);
+    ctx.stroke();
+  }
+  ctx.restore();
   // 握把
   ctx.fillStyle = body;
   ctx.beginPath();
@@ -509,7 +620,7 @@ function drawMuzzleFlash(ctx, id, k) {
 }
 
 // ---------- 冲锋枪：紧凑机匣 + 直弹匣 + 折叠托 ----------
-function drawSmg(ctx, pal) {
+function drawSmg(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 折叠枪托（金属丝）
   ctx.strokeStyle = edge;
@@ -560,17 +671,21 @@ function drawSmg(ctx, pal) {
   ctx.fillStyle = edge;
   rr(ctx, 23.6, -2.8, 2.6, 5.6, 1);
   ctx.fill();
-  // 直弹匣
-  ctx.fillStyle = body;
-  rr(ctx, 6.2, 4.2, 5.4, 10.4, 1.2);
-  ctx.fill();
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  rr(ctx, 6.2, 4.2, 5.4, 10.4, 1.2);
-  ctx.stroke();
-  ctx.fillStyle = acc;
-  rr(ctx, 6.6, 12.4, 4.6, 1.6, 0.7);
-  ctx.fill();
+  // 直弹匣（换弹时抽出 / 推入）
+  ctx.save();
+  if (applyPartPose(ctx, magPose(k, -3, 16), 9, 4.5)) {
+    ctx.fillStyle = body;
+    rr(ctx, 6.2, 4.2, 5.4, 10.4, 1.2);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    rr(ctx, 6.2, 4.2, 5.4, 10.4, 1.2);
+    ctx.stroke();
+    ctx.fillStyle = acc;
+    rr(ctx, 6.6, 12.4, 4.6, 1.6, 0.7);
+    ctx.fill();
+  }
+  ctx.restore();
   // 握把
   ctx.fillStyle = body;
   ctx.beginPath();
@@ -598,7 +713,7 @@ function drawSmg(ctx, pal) {
 }
 
 // ---------- 轻机枪：厚重机匣 + 提把 + 两脚架 + 下挂弹箱 ----------
-function drawLmg(ctx, pal) {
+function drawLmg(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 枪托
   ctx.fillStyle = body;
@@ -628,23 +743,27 @@ function drawLmg(ctx, pal) {
   ctx.lineWidth = 1;
   rr(ctx, -13, -5.6, 33, 11.2, 2.6);
   ctx.stroke();
-  // 弹箱
-  ctx.fillStyle = body;
-  rr(ctx, -2, 5.6, 19, 10.8, 2.2);
-  ctx.fill();
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  rr(ctx, -2, 5.6, 19, 10.8, 2.2);
-  ctx.stroke();
-  ctx.fillStyle = acc;
-  rr(ctx, 0.4, 12.6, 14.2, 2.2, 1);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(6, 10, 26, 0.5)';
-  for (let i = 0; i < 5; i++) {
-    ctx.beginPath();
-    ctx.arc(2.6 + i * 3.2, 9.4, 0.9, 0, TAU);
+  // 弹箱（换弹时整箱放下再挂上）
+  ctx.save();
+  if (applyPartPose(ctx, magPose(k, -2.5, 15, 0.08, 0.38, 0.48, 0.76), 8, 6)) {
+    ctx.fillStyle = body;
+    rr(ctx, -2, 5.6, 19, 10.8, 2.2);
     ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    rr(ctx, -2, 5.6, 19, 10.8, 2.2);
+    ctx.stroke();
+    ctx.fillStyle = acc;
+    rr(ctx, 0.4, 12.6, 14.2, 2.2, 1);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(6, 10, 26, 0.5)';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.arc(2.6 + i * 3.2, 9.4, 0.9, 0, TAU);
+      ctx.fill();
+    }
   }
+  ctx.restore();
   // 枪管护罩
   ctx.fillStyle = edge;
   rr(ctx, 19, -4.2, 20, 8.4, 2);
@@ -693,7 +812,7 @@ function drawLmg(ctx, pal) {
 }
 
 // ---------- 电磁轨道炮：双导轨 + 能量槽 + 线圈环 + 电池盒 ----------
-function drawRailgun(ctx, pal) {
+function drawRailgun(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   const glow = '#c084fc';
   // 枪托
@@ -775,17 +894,21 @@ function drawRailgun(ctx, pal) {
   ctx.beginPath();
   ctx.arc(8, -7.2, 1.2, 0, TAU);
   ctx.fill();
-  // 电池盒弹匣
-  ctx.fillStyle = body;
-  rr(ctx, 3, 4.4, 8.4, 8.6, 1.8);
-  ctx.fill();
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  rr(ctx, 3, 4.4, 8.4, 8.6, 1.8);
-  ctx.stroke();
-  ctx.fillStyle = glow;
-  rr(ctx, 4.4, 10.2, 5.6, 1.8, 0.8);
-  ctx.fill();
+  // 电池盒弹匣（换弹时拔出 / 推入）
+  ctx.save();
+  if (applyPartPose(ctx, magPose(k, -2.5, 15, 0.08, 0.38, 0.48, 0.76), 7, 4.5)) {
+    ctx.fillStyle = body;
+    rr(ctx, 3, 4.4, 8.4, 8.6, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    rr(ctx, 3, 4.4, 8.4, 8.6, 1.8);
+    ctx.stroke();
+    ctx.fillStyle = glow;
+    rr(ctx, 4.4, 10.2, 5.6, 1.8, 0.8);
+    ctx.fill();
+  }
+  ctx.restore();
   // 握把
   ctx.fillStyle = body;
   ctx.beginPath();
@@ -801,7 +924,7 @@ function drawRailgun(ctx, pal) {
 }
 
 // ---------- 火箭筒：粗发射管 + 外露弹头 + 后喷口 + 瞄准镜 ----------
-function drawRocket(ctx, pal) {
+function drawRocket(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 后喷口
   ctx.fillStyle = '#1a2038';
@@ -849,18 +972,22 @@ function drawRocket(ctx, pal) {
   ctx.fillStyle = '#0b1022';
   rr(ctx, 38.4, -6.8, 2.4, 7.8, 1);
   ctx.fill();
-  // 外露弹头
-  ctx.fillStyle = acc;
-  ctx.beginPath();
-  ctx.moveTo(41, -5);
-  ctx.lineTo(46.4, -3);
-  ctx.lineTo(41, -1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-  ctx.beginPath();
-  ctx.arc(43.4, -3.6, 0.8, 0, TAU);
-  ctx.fill();
+  // 外露弹头（换弹时从前方抽出再装入新弹）
+  ctx.save();
+  if (applyPartPose(ctx, slidePose(k, 19, 0, 0.1, 0.34, 0.46, 0.78), 41, -3)) {
+    ctx.fillStyle = acc;
+    ctx.beginPath();
+    ctx.moveTo(41, -5);
+    ctx.lineTo(46.4, -3);
+    ctx.lineTo(41, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.beginPath();
+    ctx.arc(43.4, -3.6, 0.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
   // 瞄准镜
   ctx.fillStyle = '#0c1128';
   rr(ctx, -5, -12.4, 17, 4.2, 1.8);
@@ -913,24 +1040,28 @@ function drawRocket(ctx, pal) {
 }
 
 // ---------- 烈焰喷射器：双燃料罐 + 长喷管 + 点火器 ----------
-function drawFlamer(ctx, pal) {
+function drawFlamer(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
-  // 燃料罐
-  for (const [y0, c] of [[-6.6, '#8f3f2a'], [-0.2, '#733426']]) {
-    ctx.fillStyle = c;
-    rr(ctx, -24.6, y0, 17, 6.4, 3);
-    ctx.fill();
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = 1;
-    rr(ctx, -24.6, y0, 17, 6.4, 3);
-    ctx.stroke();
-    ctx.fillStyle = acc;
-    rr(ctx, -18.8, y0 + 0.6, 2.2, 5.2, 0.8);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    rr(ctx, -22.6, y0 + 1.2, 9, 1.4, 0.7);
-    ctx.fill();
+  // 燃料罐（换弹时从后方抽出、换新罐推入）
+  ctx.save();
+  if (applyPartPose(ctx, slidePose(k, -15, 1.5, 0.05, 0.38, 0.48, 0.8), -24.6, 0)) {
+    for (const [y0, c] of [[-6.6, '#8f3f2a'], [-0.2, '#733426']]) {
+      ctx.fillStyle = c;
+      rr(ctx, -24.6, y0, 17, 6.4, 3);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1;
+      rr(ctx, -24.6, y0, 17, 6.4, 3);
+      ctx.stroke();
+      ctx.fillStyle = acc;
+      rr(ctx, -18.8, y0 + 0.6, 2.2, 5.2, 0.8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      rr(ctx, -22.6, y0 + 1.2, 9, 1.4, 0.7);
+      ctx.fill();
+    }
   }
+  ctx.restore();
   // 机匣
   ctx.fillStyle = body;
   rr(ctx, -10, -5, 22, 9.2, 2.4);
@@ -1011,7 +1142,7 @@ function drawFlamer(ctx, pal) {
 }
 
 // ---------- 重型左轮：粗转轮 + 长枪管 + 木质握把 ----------
-function drawMagnum(ctx, pal) {
+function drawMagnum(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 握把
   ctx.fillStyle = body;
@@ -1034,7 +1165,16 @@ function drawMagnum(ctx, pal) {
   ctx.lineTo(-6.4, 10.6);
   ctx.closePath();
   ctx.fill();
-  // 转轮
+  // 转轮（换弹时旋转转轮装填）
+  ctx.save();
+  if (typeof k === 'number') {
+    const spin = smoothRange(0.1, 0.78, k) * TAU * 1.5;
+    if (spin) {
+      ctx.translate(3.8, -2.4);
+      ctx.rotate(spin);
+      ctx.translate(-3.8, 2.4);
+    }
+  }
   ctx.fillStyle = edge;
   rr(ctx, -2.6, -6.8, 12.8, 8.6, 2.8);
   ctx.fill();
@@ -1049,6 +1189,7 @@ function drawMagnum(ctx, pal) {
   ctx.fillStyle = acc;
   rr(ctx, -1.2, -5.6, 2, 6.2, 0.8);
   ctx.fill();
+  ctx.restore();
   ctx.fillStyle = body;
   rr(ctx, -3.2, -7.4, 13.8, 2, 0.8);
   ctx.fill();
@@ -1097,7 +1238,7 @@ function drawMagnum(ctx, pal) {
 }
 
 // ---------- 脉冲手枪：紧凑全自动手枪，套筒散热槽 + 前端双能量线圈 ----------
-function drawPulse(ctx, pal) {
+function drawPulse(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   // 握把（加长弹匣）
   ctx.fillStyle = body;
@@ -1170,10 +1311,12 @@ function drawPulse(ctx, pal) {
   ctx.moveTo(-6.6, -5.5);
   ctx.lineTo(18.4, -5.5);
   ctx.stroke();
+  // 换弹：握把式弹匣抽出 / 推入
+  drawLooseMag(ctx, pal, k, -4.2, 10.6, 6, 8.8);
 }
 
 // ---------- 噬能射线：能量瓶 + 双爪发射器 ----------
-function drawLeech(ctx, pal) {
+function drawLeech(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   const green = '#7dffa8';
   // 握把
@@ -1196,19 +1339,24 @@ function drawLeech(ctx, pal) {
   ctx.lineWidth = 1;
   rr(ctx, -8, -4.8, 16, 8.8, 2.6);
   ctx.stroke();
-  // 能量瓶
-  ctx.fillStyle = edge;
-  rr(ctx, -6.6, -9.4, 11, 4.8, 2);
-  ctx.fill();
-  ctx.fillStyle = green;
-  ctx.globalAlpha = 0.85;
-  rr(ctx, -4.8, -8.4, 7.4, 2.8, 1.2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-  ctx.beginPath();
-  ctx.arc(-2.4, -7.6, 0.8, 0, TAU);
-  ctx.fill();
+  // 能量瓶（换弹时向上拔出换新瓶）
+  ctx.save();
+  if (applyPartPose(ctx, slidePose(k, 0, -12, -0.12, 0.36, 0.46, 0.74), -6.6, -4.6)) {
+    const baseA = ctx.globalAlpha;
+    ctx.fillStyle = edge;
+    rr(ctx, -6.6, -9.4, 11, 4.8, 2);
+    ctx.fill();
+    ctx.fillStyle = green;
+    ctx.globalAlpha = baseA * 0.85;
+    rr(ctx, -4.8, -8.4, 7.4, 2.8, 1.2);
+    ctx.fill();
+    ctx.globalAlpha = baseA;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.beginPath();
+    ctx.arc(-2.4, -7.6, 0.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
   // 发射核心
   ctx.fillStyle = edge;
   rr(ctx, 7, -3, 10, 5.2, 2);
@@ -1261,29 +1409,34 @@ function drawLeech(ctx, pal) {
 }
 
 // ---------- 冰冻枪：冷却罐 + 喇叭喷口 + 冰棱 ----------
-function drawCryo(ctx, pal) {
+function drawCryo(ctx, pal, k) {
   const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
   const ice = '#a6ecff';
-  // 冷却罐
-  ctx.fillStyle = edge;
-  rr(ctx, -14.6, -6.4, 11.6, 11.6, 4);
-  ctx.fill();
-  ctx.strokeStyle = ice;
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 1.4;
-  rr(ctx, -14.6, -6.4, 11.6, 11.6, 4);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(166, 236, 255, 0.4)';
-  rr(ctx, -12.8, -4.6, 7.6, 8, 2.6);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-  rr(ctx, -12, -3.8, 1.6, 5.4, 0.8);
-  ctx.fill();
-  // 罐顶阀
-  ctx.fillStyle = body;
-  rr(ctx, -11.2, -8.8, 5.4, 2.8, 1.2);
-  ctx.fill();
+  // 冷却罐（换弹时从后方抽出、换新罐推入）
+  ctx.save();
+  if (applyPartPose(ctx, slidePose(k, -13, 0, -0.1, 0.38, 0.48, 0.8), -3, 0)) {
+    const baseA = ctx.globalAlpha;
+    ctx.fillStyle = edge;
+    rr(ctx, -14.6, -6.4, 11.6, 11.6, 4);
+    ctx.fill();
+    ctx.strokeStyle = ice;
+    ctx.globalAlpha = baseA * 0.5;
+    ctx.lineWidth = 1.4;
+    rr(ctx, -14.6, -6.4, 11.6, 11.6, 4);
+    ctx.stroke();
+    ctx.globalAlpha = baseA;
+    ctx.fillStyle = 'rgba(166, 236, 255, 0.4)';
+    rr(ctx, -12.8, -4.6, 7.6, 8, 2.6);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    rr(ctx, -12, -3.8, 1.6, 5.4, 0.8);
+    ctx.fill();
+    // 罐顶阀
+    ctx.fillStyle = body;
+    rr(ctx, -11.2, -8.8, 5.4, 2.8, 1.2);
+    ctx.fill();
+  }
+  ctx.restore();
   // 机匣
   ctx.fillStyle = body;
   rr(ctx, -4.4, -4.8, 18, 8.8, 2.4);
@@ -1379,30 +1532,39 @@ function drawCryo(ctx, pal) {
 
 /**
  * 画一把枪（ctx 需已平移到握把并旋转到瞄准方向）。
- * opts: { flashK: 0..1 枪口火光强度, time }
+ * opts: { flashK: 0..1 枪口火光强度, time, reloadK: 0..1 换弹进度（不传 / null 表示没在换弹） }
  */
 export function drawGun(ctx, id, pal, opts = {}) {
   const flashK = opts.flashK || 0;
+  const k = typeof opts.reloadK === 'number' ? opts.reloadK : null;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  if (k != null) {
+    // 整枪换弹动作：枪身下沉略后收 + 枪口下压前倾；接近完成时向前一顿（上膛 / 拍到位）
+    const d = reloadDip(k);
+    ctx.translate(-1.6 * d, 2.2 * d);
+    ctx.rotate(reloadGunRot(k));
+    const jolt = Math.sin(Math.min(1, Math.max(0, (k - 0.8) / 0.12)) * Math.PI);
+    if (jolt > 0.001) ctx.translate(-1.3 * jolt, -0.4 * jolt);
+  }
   if (flashK > 0.01) drawMuzzleFlash(ctx, id, flashK);
   switch (id) {
-    case 'smg': drawSmg(ctx, pal); break;
-    case 'lmg': drawLmg(ctx, pal); break;
-    case 'railgun': drawRailgun(ctx, pal); break;
-    case 'rocket': drawRocket(ctx, pal); break;
-    case 'flamer': drawFlamer(ctx, pal); break;
-    case 'shotgun': drawShotgun(ctx, pal); break;
-    case 'pistol': drawPistol(ctx, pal); break;
-    case 'magnum': drawMagnum(ctx, pal); break;
-    case 'pulse': drawPulse(ctx, pal); break;
-    case 'leech': drawLeech(ctx, pal); break;
-    case 'cryo': drawCryo(ctx, pal); break;
-    case 'sniper': drawSniper(ctx, pal); break;
+    case 'smg': drawSmg(ctx, pal, k); break;
+    case 'lmg': drawLmg(ctx, pal, k); break;
+    case 'railgun': drawRailgun(ctx, pal, k); break;
+    case 'rocket': drawRocket(ctx, pal, k); break;
+    case 'flamer': drawFlamer(ctx, pal, k); break;
+    case 'shotgun': drawShotgun(ctx, pal, k); break;
+    case 'pistol': drawPistol(ctx, pal, k); break;
+    case 'magnum': drawMagnum(ctx, pal, k); break;
+    case 'pulse': drawPulse(ctx, pal, k); break;
+    case 'leech': drawLeech(ctx, pal, k); break;
+    case 'cryo': drawCryo(ctx, pal, k); break;
+    case 'sniper': drawSniper(ctx, pal, k); break;
     case 'rifle':
     default:
-      drawRifle(ctx, pal);
+      drawRifle(ctx, pal, k);
       break;
   }
   ctx.restore();
@@ -1438,15 +1600,20 @@ export function gunPalette(pal, accent) {
 }
 
 // HUD 武器图标：把枪居中画进 canvas（w/h 为设备像素）
-export function drawGunIcon(ctx, id, pal, w, h) {
+// opts.reloadK（可选）：正在换弹时传入 0..1 进度，图标同步播放换弹动作；整体略缩小让出枪口下压空间
+export function drawGunIcon(ctx, id, pal, w, h, opts = {}) {
+  const reloadK = typeof opts.reloadK === 'number' ? opts.reloadK : null;
   const b = BOUNDS[id] || BOUNDS.rifle;
   ctx.save();
   ctx.clearRect(0, 0, w, h);
   const bw = b.x1 - b.x0;
   const bh = b.y1 - b.y0;
-  const s = Math.min((w - 22) / bw, (h - 14) / bh);
-  ctx.translate(w / 2 - ((b.x0 + b.x1) / 2) * s, h / 2 - ((b.y0 + b.y1) / 2) * s);
+  const s = Math.min((w - 22) / bw, (h - 14) / bh) * (reloadK != null ? 0.84 : 1);
+  ctx.translate(
+    w / 2 - ((b.x0 + b.x1) / 2) * s,
+    h / 2 - ((b.y0 + b.y1) / 2) * s + (reloadK != null ? h * 0.06 : 0),
+  );
   ctx.scale(s, s);
-  drawGun(ctx, id, gunPalette(pal), { flashK: 0, time: 0 });
+  drawGun(ctx, id, gunPalette(pal), { flashK: 0, time: 0, reloadK });
   ctx.restore();
 }

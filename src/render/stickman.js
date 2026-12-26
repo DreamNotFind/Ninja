@@ -5,7 +5,7 @@ import { TAU, clamp, lerp, lerp2 } from '../core/math.js';
 import { NINJA_SCALE, PHYS } from '../game/player.js';
 import { WEAPONS } from '../game/weapons.js';
 import { HIT_FLASH_TIME } from '../game/match.js';
-import { drawGun } from './gun.js';
+import { drawGun, reloadDip, reloadGunRot } from './gun.js';
 
 // 颜色混合：受击闪白用（把角色配色往高亮色拽）
 function parseHex(h) {
@@ -222,10 +222,73 @@ export function legTargets(p) {
   return { footA, footB };
 }
 
+// 换弹时辅助手（前手）的移动轨迹（按换弹进度 k 插值）：
+// 护木 → 弹匣口（卸下旧弹匣）→ 腰间弹匣包（取新弹匣）→ 弹匣口（推入）→ 机匣顶部（上膛）→ 回护木
+const RELOAD_HAND_KEYS = [
+  [0.0, 'fg'], [0.12, 'mw'], [0.16, 'mw'], [0.3, 'pouch'], [0.46, 'pouch'],
+  [0.66, 'mw'], [0.74, 'mw'], [0.86, 'rack'], [0.9, 'rack'], [1.0, 'fg'],
+];
+
+function reloadHandTarget(k, pts) {
+  const pos = (id) => {
+    if (id === 'fg') return pts.foregrip;
+    if (id === 'mw') {
+      return {
+        x: pts.grip.x + pts.gu.x * 4.5 + pts.gd.x * 6.8,
+        y: pts.grip.y + pts.gu.y * 4.5 + pts.gd.y * 6.8,
+      };
+    }
+    if (id === 'rack') {
+      return {
+        x: pts.grip.x + pts.gu.x * 9 - pts.gd.x * 5.2,
+        y: pts.grip.y + pts.gu.y * 9 - pts.gd.y * 5.2,
+      };
+    }
+    // 腰间弹匣包（身体前侧、腰带位置）
+    return { x: pts.hip.x + 10, y: pts.hip.y - 11 };
+  };
+  const ease = (t) => {
+    const c = clamp(t, 0, 1);
+    return c * c * (3 - 2 * c);
+  };
+  for (let i = 0; i < RELOAD_HAND_KEYS.length - 1; i++) {
+    const [t0, a] = RELOAD_HAND_KEYS[i];
+    const [t1, b] = RELOAD_HAND_KEYS[i + 1];
+    if (k <= t1 || i === RELOAD_HAND_KEYS.length - 2) {
+      if (a === b) return pos(a);
+      const u = ease((k - t0) / Math.max(1e-5, t1 - t0));
+      const pa = pos(a);
+      const pb = pos(b);
+      return { x: pa.x + (pb.x - pa.x) * u, y: pa.y + (pb.y - pa.y) * u };
+    }
+  }
+  return pts.foregrip;
+}
+
+// 换弹进度环（世界坐标，套在角色躯干周围）：底环 + 按进度的武器主题色弧
+function drawReloadRing(ctx, x, y, k, color, r, lw = 1) {
+  const p = clamp(k, 0, 1);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 5 * lw;
+  ctx.strokeStyle = 'rgba(6, 10, 24, 0.42)';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.stroke();
+  if (p > 0.002) {
+    ctx.lineWidth = 3.2 * lw;
+    ctx.strokeStyle = color || '#5eead4';
+    ctx.beginPath();
+    ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * p);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
  * 画一个火柴人忍者。
  * 约定：p.x, p.y 是脚底中心；p.palette 可选（用于区分玩家/人机配色）；
- * p.muzzleFlash > 0 时在枪口画火光；p.recoil (0..1) 控制枪身后坐位移。
+ * p.muzzleFlash > 0 时在枪口画火光；p.recoil (0..1) 控制枪身后坐位移；p.reloadT > 0 时播放换弹动作。
  */
 export function drawNinja(ctx, p, time) {
   const basePal = p.palette || DEFAULT_PALETTE;
@@ -307,12 +370,29 @@ export function drawNinja(ctx, p, time) {
   const ax = Math.cos(p.aim) * facing;
   const ay = Math.sin(p.aim);
   const kick = (p.recoil || 0) * 3.2; // 开火后坐
-  const grip = {
+  // 当前武器与换弹进度（0..1；未在换弹为 null）
+  const curW = WEAPONS[p.weapon] || WEAPONS[0];
+  const reloading = p.reloadT > 0 && curW.reload > 0;
+  const rk = reloading ? clamp(1 - p.reloadT / curW.reload, 0, 1) : null;
+  const rDip = rk != null ? reloadDip(rk) : 0;
+  // 握把基准点：肩前 21 + 开火后坐；换弹下沉位移与 drawGun 内部变换保持一致
+  const gripBase = {
     x: shoulder.x + ax * (21 - kick) + tdirEff.x * 2,
     y: shoulder.y + ay * (21 - kick) + tdirEff.y * 2,
   };
-  const handFront = { x: grip.x + ax * 7.5, y: grip.y + ay * 7.5 };
-  const handBack = { x: grip.x - ax * 1.5, y: grip.y - ay * 1.5 };
+  const grip = {
+    x: gripBase.x - 1.6 * rDip * ax - 2.2 * rDip * ay,
+    y: gripBase.y - 1.6 * rDip * ay + 2.2 * rDip * ax,
+  };
+  // 枪口方向（换弹时随枪身下压旋转）与枪身下方垂线，供手部目标跟随
+  const ga = Math.atan2(ay, ax) + (rk != null ? reloadGunRot(rk) : 0);
+  const gu = { x: Math.cos(ga), y: Math.sin(ga) };
+  const gd = { x: -gu.y, y: gu.x };
+  const foregrip = { x: grip.x + gu.x * 7.5, y: grip.y + gu.y * 7.5 };
+  const handFront = rk != null
+    ? reloadHandTarget(rk, { grip, gu, gd, foregrip, hip, shoulder })
+    : foregrip;
+  const handBack = { x: grip.x - gu.x * 1.5, y: grip.y - gu.y * 1.5 };
   const armLen = 15.5;
   const armFront = solve2({ x: shoulder.x, y: shoulder.y + 1.5 }, handFront, armLen, armLen, 0.35, 1);
   const armBack = solve2({ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, handBack, armLen, armLen, 0.1, 1);
@@ -375,15 +455,26 @@ export function drawNinja(ctx, p, time) {
   ctx.lineTo(head.x + 8.4, head.y - 3.2);
   ctx.stroke();
 
-  // 枪（按当前武器切换模型，含枪口火光）
+  // 枪（按当前武器切换模型，含枪口火光与换弹动画；换弹下沉 / 旋转由 drawGun 在握把坐标系内完成）
   ctx.save();
-  ctx.translate(grip.x, grip.y);
+  ctx.translate(gripBase.x, gripBase.y);
   ctx.rotate(Math.atan2(ay, ax));
-  drawGun(ctx, weaponId, pal, { flashK: clamp((p.muzzleFlash || 0) / 0.055, 0, 1), time });
+  drawGun(ctx, weaponId, pal, {
+    flashK: clamp((p.muzzleFlash || 0) / 0.055, 0, 1),
+    time,
+    reloadK: rk,
+  });
   ctx.restore();
 
   // 前臂（压在枪身上，形成双手握持感）
   stroke(ctx, [{ x: shoulder.x, y: shoulder.y + 1.5 }, armFront.j, armFront.e], 5.6, pal.front);
 
   ctx.restore();
+
+  // 换弹进度环（套在角色躯干周围，世界空间绘制，不随角色翻转 / 姿态变形）
+  if (rk != null) {
+    const cy = p.y - Math.max(p.height * 0.5, 22);
+    const rad = Math.max(p.height * 0.66, 30);
+    drawReloadRing(ctx, p.x, cy, rk, curW.color || basePal.accent, rad, 1);
+  }
 }
