@@ -11,8 +11,9 @@ import { createGunArt, weaponKind, weaponStatRows } from './weaponcards.js';
  * @param {(s:object, reset?:boolean)=>void} o.onSettingsChange 设置改动后回调（应用+保存）
  * @param {object} o.palette   角色配色（武器库贴图用）
  * @param {()=>number} o.getEquipped 当前装备的武器下标（武器库标「已装备」）
+ * @param {()=>void} [o.onHome] 点击「返回主页」
  */
-export function createMenu({ input, settings, defaults, onSettingsChange, palette, getEquipped }) {
+export function createMenu({ input, settings, defaults, onSettingsChange, palette, getEquipped, onHome }) {
   const root = document.getElementById('menu');
   const tabs = [...root.querySelectorAll('.menu-tab')];
   const pages = [...root.querySelectorAll('.menu-page')];
@@ -30,6 +31,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     armoryGrid: document.getElementById('armory-grid'),
     armoryCount: document.getElementById('armory-count'),
     close: document.getElementById('menu-close'),
+    home: document.getElementById('menu-home'),
   };
 
   let open = false;
@@ -209,7 +211,8 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   });
 
   // ---------- 开关 ----------
-  function show() {
+  function show(tabId) {
+    if (tabId) setTab(tabId);
     open = true;
     root.hidden = false;
     document.body.classList.add('menu-open');
@@ -235,11 +238,19 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   }
 
   el.close.addEventListener('click', hide);
+  if (el.home) {
+    el.home.addEventListener('click', () => {
+      hide();
+      if (onHome) onHome();
+    });
+  }
 
   buildArmory();
 
   return {
     toggle,
+    show,
+    hide,
     open: () => open,
     setTab,
     refresh() {

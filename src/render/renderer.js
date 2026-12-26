@@ -1,8 +1,10 @@
 // 场景渲染：按镜头变换画世界、角色、子弹与粒子，再叠加屏幕空间的准星反馈和大地图
 import { TAU, clamp } from '../core/math.js';
 import { PILLARS, PILLAR_TOP } from '../game/world.js';
+import { raycastSolids } from '../game/combat.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
+import { drawSolid } from './solidart.js';
 import { drawMapOverlay } from './mapview.js';
 
 const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -34,27 +36,12 @@ export class Renderer {
     const vy0 = camera.y - view.viewH / 2 - 80;
     const vy1 = camera.y + view.viewH / 2 + 80;
 
-    drawPillars(ctx, vy0, vy1);
+    if (world.builtin) drawPillars(ctx, vy0, vy1);
 
     for (const s of world.solids) {
       if (s.x + s.w + 30 < vx0 || s.x - 30 > vx1) continue;
       if (s.y + s.h + 30 < vy0 || s.y - 30 > vy1) continue;
-      switch (s.kind) {
-        case 'ground':
-          drawGround(ctx, s, vx0, vx1);
-          break;
-        case 'block':
-          drawBlock(ctx, s);
-          break;
-        case 'crate':
-          drawCrate(ctx, s);
-          break;
-        case 'plat':
-          drawPlat(ctx, s);
-          break;
-        default:
-          break;
-      }
+      drawSolid(ctx, s);
     }
 
     drawLanterns(ctx, world, time);
@@ -91,26 +78,6 @@ export class Renderer {
 
 // ---------- 通用小工具 ----------
 
-// 霓虹高光条：两层描边模拟发光
-function glowLine(ctx, x0, x1, y, w) {
-  if (x1 - x0 < 16) return;
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(140, 245, 230, 0.15)';
-  ctx.lineWidth = w * 4.6;
-  ctx.beginPath();
-  ctx.moveTo(x0 + 8, y);
-  ctx.lineTo(x1 - 8, y);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(140, 245, 230, 0.92)';
-  ctx.lineWidth = w;
-  ctx.beginPath();
-  ctx.moveTo(x0 + 8, y);
-  ctx.lineTo(x1 - 8, y);
-  ctx.stroke();
-  ctx.restore();
-}
-
 function rr(ctx, x, y, w, h, r) {
   const rr2 = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -122,13 +89,6 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function hash2(a, b) {
-  let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-// 暖色发光圆点（窗灯/灯笼/柱灯）
 function glowDot(ctx, x, y, r, pulse = 1) {
   ctx.fillStyle = `rgba(255, 200, 120, ${0.1 * pulse})`;
   ctx.beginPath();
@@ -146,177 +106,6 @@ function glowDot(ctx, x, y, r, pulse = 1) {
   ctx.beginPath();
   ctx.arc(x - r * 0.25, y - r * 0.3, r * 0.38, 0, TAU);
   ctx.fill();
-}
-
-// ---------- 各类地形 ----------
-
-function drawGround(ctx, s, vx0, vx1) {
-  const x0 = Math.max(s.x, vx0);
-  const x1 = Math.min(s.x + s.w, vx1);
-  if (x1 <= x0) return;
-
-  const g = ctx.createLinearGradient(0, s.y, 0, s.y + 360);
-  g.addColorStop(0, '#1c2448');
-  g.addColorStop(1, '#0a0e22');
-  ctx.fillStyle = g;
-  ctx.fillRect(x0, s.y, x1 - x0, s.h);
-
-  // 水平岩层线
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-  ctx.lineWidth = 2;
-  for (let yy = s.y + 38; yy < s.y + 420; yy += 46) {
-    ctx.beginPath();
-    ctx.moveTo(x0, yy);
-    ctx.lineTo(x1, yy);
-    ctx.stroke();
-  }
-
-  // 石缝（错位短竖线）
-  ctx.strokeStyle = 'rgba(120, 150, 220, 0.08)';
-  ctx.lineWidth = 2;
-  let row = 0;
-  for (let yy = s.y + 2; yy < s.y + 420; yy += 46, row++) {
-    const offset = row % 2 === 0 ? 0 : 70;
-    const base = Math.floor(x0 / 140) * 140;
-    for (let xx = base + offset; xx < x1; xx += 140) {
-      if (xx < x0) continue;
-      ctx.beginPath();
-      ctx.moveTo(xx, yy);
-      ctx.lineTo(xx, yy + 44);
-      ctx.stroke();
-    }
-  }
-
-  // 地表霓虹高光
-  glowLine(ctx, x0, x1, s.y + 1.8, 2.6);
-}
-
-function drawBlock(ctx, s) {
-  const roofH = 16;
-
-  // 屋顶檐（略宽于塔身）
-  ctx.fillStyle = '#101632';
-  ctx.fillRect(s.x - 12, s.y, s.w + 24, roofH);
-
-  // 塔身
-  const g = ctx.createLinearGradient(0, s.y + roofH, 0, s.y + s.h);
-  g.addColorStop(0, '#1f2749');
-  g.addColorStop(1, '#0f152f');
-  ctx.fillStyle = g;
-  ctx.fillRect(s.x, s.y + roofH, s.w, s.h - roofH);
-
-  // 屋檐下阴影
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
-  ctx.fillRect(s.x, s.y + roofH, s.w, 9);
-
-  // 竖向木构接缝
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
-  ctx.lineWidth = 2;
-  for (let xx = s.x + 84; xx < s.x + s.w - 20; xx += 84) {
-    ctx.beginPath();
-    ctx.moveTo(xx, s.y + roofH + 9);
-    ctx.lineTo(xx, s.y + s.h);
-    ctx.stroke();
-  }
-
-  // 横向层线
-  ctx.strokeStyle = 'rgba(140, 170, 255, 0.06)';
-  ctx.lineWidth = 1.5;
-  for (let yy = s.y + roofH + 86; yy < s.y + s.h - 10; yy += 76) {
-    ctx.beginPath();
-    ctx.moveTo(s.x, yy);
-    ctx.lineTo(s.x + s.w, yy);
-    ctx.stroke();
-  }
-
-  // 窗户（按位置哈希决定是否亮灯，每次刷新一致）
-  const cols = Math.floor((s.w - 60) / 56);
-  const rows = Math.floor((s.h - 96) / 70);
-  if (cols > 0 && rows > 0) {
-    const ox = s.x + (s.w - ((cols - 1) * 56 + 16)) / 2;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const wx = ox + c * 56;
-        const wy = s.y + 52 + r * 70;
-        const lit = hash2(Math.round(s.x), r * 13 + c) > 0.42;
-        if (lit) {
-          ctx.fillStyle = 'rgba(255, 196, 110, 0.14)';
-          rr(ctx, wx - 5, wy - 5, 26, 32, 6);
-          ctx.fill();
-          ctx.fillStyle = '#ffcf80';
-          rr(ctx, wx, wy, 16, 22, 2.5);
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-          rr(ctx, wx + 2, wy + 2, 5, 8, 1.5);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = 'rgba(8, 12, 30, 0.75)';
-          rr(ctx, wx, wy, 16, 22, 2.5);
-          ctx.fill();
-        }
-      }
-    }
-  }
-
-  // 屋顶高光
-  glowLine(ctx, s.x - 12, s.x + s.w + 12, s.y + 1.8, 2.4);
-}
-
-function drawCrate(ctx, s) {
-  ctx.fillStyle = '#1b2447';
-  rr(ctx, s.x, s.y, s.w, s.h, 3);
-  ctx.fill();
-
-  // 斜撑
-  ctx.strokeStyle = 'rgba(8, 12, 30, 0.55)';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(s.x + 7, s.y + 7);
-  ctx.lineTo(s.x + s.w - 7, s.y + s.h - 7);
-  ctx.moveTo(s.x + s.w - 7, s.y + 7);
-  ctx.lineTo(s.x + 7, s.y + s.h - 7);
-  ctx.stroke();
-
-  // 边框
-  ctx.strokeStyle = 'rgba(120, 170, 230, 0.24)';
-  ctx.lineWidth = 2;
-  rr(ctx, s.x + 1, s.y + 1, s.w - 2, s.h - 2, 3);
-  ctx.stroke();
-
-  glowLine(ctx, s.x, s.x + s.w, s.y + 1.8, 2.2);
-}
-
-function drawPlat(ctx, s) {
-  // 底部投影
-  ctx.fillStyle = 'rgba(3, 6, 18, 0.32)';
-  rr(ctx, s.x + 12, s.y + s.h + 6, s.w - 24, 10, 5);
-  ctx.fill();
-
-  // 主体
-  const g = ctx.createLinearGradient(0, s.y, 0, s.y + s.h);
-  g.addColorStop(0, '#2a3560');
-  g.addColorStop(1, '#151b3a');
-  ctx.fillStyle = g;
-  rr(ctx, s.x, s.y, s.w, s.h, 5);
-  ctx.fill();
-
-  // 两端端帽
-  ctx.fillStyle = '#0e1430';
-  rr(ctx, s.x, s.y + 4, 13, s.h - 4, 3);
-  ctx.fill();
-  rr(ctx, s.x + s.w - 13, s.y + 4, 13, s.h - 4, 3);
-  ctx.fill();
-
-  // 底部泛光
-  ctx.strokeStyle = 'rgba(94, 180, 234, 0.2)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(s.x + 14, s.y + s.h - 1);
-  ctx.lineTo(s.x + s.w - 14, s.y + s.h - 1);
-  ctx.stroke();
-
-  // 顶部高光
-  glowLine(ctx, s.x + 2, s.x + s.w - 2, s.y + 1.8, 2.4);
 }
 
 function drawPillars(ctx, vy0, vy1) {
@@ -383,23 +172,16 @@ function drawLanterns(ctx, world, time) {
 
 // ---------- 角色附属视觉 ----------
 
+// 脚下影子：从脚底向下打一条竖直射线，找最近的可站立表面（对任意形状通用）
 function drawPlayerShadow(ctx, p, world) {
-  // 找出人物正下方最近的可站立表面
-  let bestY = null;
-  let bestD = 280;
-  for (const s of world.solids) {
-    if (p.x + 6 < s.x || p.x - 6 > s.x + s.w) continue;
-    const d = s.y - p.y;
-    if (d < -2 || d > bestD) continue;
-    bestD = d;
-    bestY = s.y;
-  }
-  if (bestY === null) return;
-
-  const k = 1 - clamp(bestD / 280, 0, 1);
+  const hit = raycastSolids(p.x, p.y - 1, p.x, p.y + 279, world.solids);
+  if (!hit) return;
+  const drop = Math.max(0, hit.y - p.y);
+  if (drop > 280) return;
+  const k = 1 - clamp(drop / 280, 0, 1);
   ctx.fillStyle = `rgba(2, 4, 14, ${0.1 + 0.3 * k})`;
   ctx.beginPath();
-  ctx.ellipse(p.x, bestY + 2.2, 10 + 9 * k, 3.2 + 1.6 * k, 0, 0, TAU);
+  ctx.ellipse(p.x, hit.y + 2.2, 10 + 9 * k, 3.2 + 1.6 * k, 0, 0, TAU);
   ctx.fill();
 }
 

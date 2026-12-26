@@ -1,40 +1,9 @@
-// 命中检测：射线（线段）与矩形/玩家的相交测试。纯函数，无 DOM 依赖，之后服务端可复用。
+// 命中检测：射线（线段）与实体（矩形/椭圆/多边形）/玩家的相交测试。纯函数，无 DOM 依赖，之后服务端可复用。
+import { segmentRect, segmentSolid } from './geometry.js';
 
-// 线段 (x0,y0)->(x1,y1) 与轴对齐矩形 r={x,y,w,h} 的首次相交参数 t ∈ [0,1]；不相交返回 -1
-export function segmentRect(x0, y0, x1, y1, r) {
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  let tmin = 0;
-  let tmax = 1;
+export { segmentRect };
 
-  // X 轴
-  if (Math.abs(dx) < 1e-9) {
-    if (x0 < r.x || x0 > r.x + r.w) return -1;
-  } else {
-    let t1 = (r.x - x0) / dx;
-    let t2 = (r.x + r.w - x0) / dx;
-    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return -1;
-  }
-
-  // Y 轴
-  if (Math.abs(dy) < 1e-9) {
-    if (y0 < r.y || y0 > r.y + r.h) return -1;
-  } else {
-    let t1 = (r.y - y0) / dy;
-    let t2 = (r.y + r.h - y0) / dy;
-    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return -1;
-  }
-
-  return tmin;
-}
-
-// 线段与所有实体（含单向平台板）求最近命中：返回 {t, x, y} 或 null
+// 线段与所有实体（含板子、椭圆、多边形）求最近命中：返回 {t, x, y} 或 null
 export function raycastSolids(x0, y0, x1, y1, solids) {
   let best = null;
   let bestT = Infinity;
@@ -44,7 +13,7 @@ export function raycastSolids(x0, y0, x1, y1, solids) {
     if (x0 < s.x && x1 < s.x) continue;
     if (y0 > s.y + s.h && y1 > s.y + s.h) continue;
     if (y0 < s.y && y1 < s.y) continue;
-    const t = segmentRect(x0, y0, x1, y1, s);
+    const t = segmentSolid(s, x0, y0, x1, y1);
     if (t >= 0 && t < bestT) {
       bestT = t;
       best = { t, x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t };

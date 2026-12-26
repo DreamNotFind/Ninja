@@ -3,6 +3,7 @@
 import { clamp, angleDiff } from '../core/math.js';
 import { updatePlayer, getShoulderPoint } from './player.js';
 import { raycastSolids } from './combat.js';
+import { shapeTopAt } from './geometry.js';
 import { WEAPONS } from './weapons.js';
 
 const RISE_PER_ENERGY = 14; // 喷气上升每点能量大约能升多少 px（实际约 17，取值留余量）
@@ -29,9 +30,11 @@ export function createBotState() {
 }
 
 // 站在高处的平台上、目标在下方：往最近的平台边缘走，准备掉下去
-function edgeDir(bot) {
+function edgeDir(world, bot) {
   const s = bot.standingOn;
-  if (!bot.onGround || !s || bot.y >= 1180) return 0;
+  if (!bot.onGround || !s || !bot.y) return 0;
+  // 站在横贯整张地图的地面/大底板上没有"边缘"可走
+  if (s.mat === 'ground' || (s.x <= 2 && s.x + s.w >= world.w - 2)) return 0;
   const leftD = bot.x - s.x;
   const rightD = s.x + s.w - bot.x;
   return leftD <= rightD ? -1 : 1;
@@ -42,8 +45,8 @@ function groundAhead(world, bot, dir, ahead = 46) {
   if (dir === 0) return true;
   const px = bot.x + dir * (bot.width / 2 + ahead);
   for (const s of world.solids) {
-    if (px < s.x || px > s.x + s.w) continue;
-    if (Math.abs(s.y - bot.y) <= 6) return true;
+    const top = shapeTopAt(s, px);
+    if (top !== null && Math.abs(top - bot.y) <= 6) return true;
   }
   return false;
 }
@@ -66,7 +69,7 @@ function cruiseClearY(world, fromX, toX, goalY, half, height) {
   for (let pass = 0; pass < 4; pass++) {
     let raised = false;
     for (const s of world.solids) {
-      if (s.kind === 'ground') continue;
+      if (s.mat === 'ground') continue;
       if (s.x >= b || s.x + s.w <= a) continue; // 横向不沾边
       if (s.y >= y - 2) continue; // 顶面在脚底以下：从上方掠过
       if (s.y + s.h <= y - height - 6) continue; // 整个在头顶上方：从下方钻过
@@ -83,13 +86,12 @@ function cruiseClearY(world, fromX, toX, goalY, half, height) {
 // 一次喷气只有一罐能量，估算耗能超过上限的列直接淘汰
 function findLaunch(world, bot, targetX, goalY) {
   const half = bot.width / 2;
-  const groundY = (world.solids.find((s) => s.kind === 'ground') || { y: 1240 }).y;
-  const fromY = bot.onGround ? bot.y : groundY;
+  const fromY = bot.y;
   const fromX = bot.x;
 
   // 当前高度上挡路的墙（脚底以上、身体高度范围内）；含墙厚 + 身体半宽
   const walls = world.solids.filter(
-    (s) => s.kind !== 'ground' && s.y < fromY - 6 && s.y + s.h > fromY - bot.height,
+    (s) => s.y < fromY - 6 && s.y + s.h > fromY - bot.height,
   );
   const walkBlocked = (x) => {
     const a = Math.min(fromX, x);
@@ -105,15 +107,15 @@ function findLaunch(world, bot, targetX, goalY) {
   for (let x = 60; x <= world.w - 60; x += 8) {
     if (walkBlocked(x)) continue;
 
-    // x 处的落脚面：不高于当前脚底的最高表面（踩在平台上就取平台顶；没有就落到地面）
+    // x 处的落脚面：不高于当前脚底的最高表面（踩在平台上就取平台顶；没有就跳过这一列）
     let surf = null;
     for (const s of world.solids) {
       if (x < s.x + half - 2 || x > s.x + s.w - half + 2) continue;
-      if (s.y > fromY + 2) continue;
-      if (x < s.x || x > s.x + s.w) continue;
-      if (surf === null || s.y > surf) surf = s.y;
+      const top = shapeTopAt(s, x);
+      if (top === null || top > fromY + 2) continue;
+      if (surf === null || top > surf) surf = top;
     }
-    if (surf === null) surf = groundY;
+    if (surf === null) continue;
     if (surf < goalY + 6) continue; // 已经和目标差不多高，不需要起飞
 
     // 这一列起飞、平飞到目标上方需要的巡航高度（途中有更高的平台/墙就抬升越过）
@@ -123,7 +125,6 @@ function findLaunch(world, bot, targetX, goalY) {
     // 竖向净空：从头顶留白到落脚面之间不能有任何实体
     let clear = true;
     for (const s of world.solids) {
-      if (s.kind === 'ground') continue;
       if (x + half + 2 <= s.x || x - half - 2 >= s.x + s.w) continue;
       if (s.y + s.h <= topY || s.y >= surf) continue;
       clear = false;
@@ -318,7 +319,7 @@ export function updateBot(match, bot, dt) {
     move = dist > 600 ? want : safeMove(world, bot, want);
   } else if (targetLower) {
     // 目标在低处且没视野：朝目标走；同列时走到脚下平台边缘掉下去
-    move = wantGo ? dirX : edgeDir(bot);
+    move = wantGo ? dirX : edgeDir(world, bot);
   } else {
     // 同层但被挡住：绕过去
     move = wantGo ? dirX : strafeDir(ai);

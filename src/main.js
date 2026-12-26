@@ -1,4 +1,4 @@
-// 入口：装配输入、设置、菜单、世界、对局（本地玩家 + 人机）、镜头、渲染，并驱动固定步长主循环
+// 入口：主页 → 单人游戏 / 地图编辑器 / 设置；进入对局后装配输入、世界、对局、镜头、渲染并驱动固定步长主循环
 import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
@@ -6,30 +6,40 @@ import { createWorld } from './game/world.js';
 import { createMatch, updateMatch, selectWeapon, HIT_FLASH_TIME } from './game/match.js';
 import { WEAPONS } from './game/weapons.js';
 import { PHYS } from './game/player.js';
+import { normalizeMapDef } from './game/mapdef.js';
 import { Renderer } from './render/renderer.js';
 import { drawGunIcon } from './render/gun.js';
 import { createMenu } from './ui/menu.js';
 import { createDeathPicker } from './ui/deathpicker.js';
+import { createEditor } from './ui/editor.js';
+import * as mapstore from './ui/mapstore.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d', { alpha: false });
 
-const world = createWorld();
-const match = createMatch(world);
-const local = match.local;
-const camera = new Camera(world.w, world.h);
 const input = new Input(canvas, loadBindings());
 const renderer = new Renderer(canvas, ctx);
 
+// ---------- 会话（每次开局重建，地图可切换） ----------
+let world = null;
+let match = null;
+let local = null;
+let camera = null;
 let mapOpen = false;
-let wasAlive = local.alive;
-
-function setMapOpen(v) {
-  if (mapOpen === v) return;
-  mapOpen = v;
-  document.body.classList.toggle('map-open', mapOpen);
-}
+let wasAlive = true;
 let simTime = 0; // 对局内时间（菜单暂停时不走，用于动画）
+let mode = 'home'; // 'home' 主页 | 'play' 对局 | 'editor' 地图编辑器
+
+// ---------- 轻提示 ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(msg) {
+  if (!toastEl || !msg) return;
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+}
 
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
@@ -67,13 +77,15 @@ const settings = loadSettings();
 const vignetteEl = document.getElementById('vignette');
 
 function applySettings() {
-  camera.lookFactor = settings.lookFactor;
-  camera.followRate = settings.followRate;
-  match.autoReload = settings.autoReload;
+  if (camera) {
+    camera.lookFactor = settings.lookFactor;
+    camera.followRate = settings.followRate;
+  }
+  if (match) match.autoReload = settings.autoReload;
   vignetteEl.style.display = settings.vignette ? '' : 'none';
 }
-applySettings();
 
+// ---------- ESC 菜单（对局中暂停；主页的「设置」也复用它） ----------
 const menu = createMenu({
   input,
   settings,
@@ -82,14 +94,24 @@ const menu = createMenu({
     applySettings();
     saveSettings();
   },
-  palette: local.palette,
-  getEquipped: () => local.weapon,
+  palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
+  getEquipped: () => (local ? local.weapon : 0),
+  onHome: () => goHome(),
 });
 
 // 阵亡后屏幕中央的武器列表：点击卡片换枪（只有阵亡时 selectWeapon 才生效）
 const deathPicker = createDeathPicker({
-  palette: local.palette,
-  onPick: (index) => selectWeapon(match, local, index),
+  palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
+  onPick: (index) => {
+    if (match && local) selectWeapon(match, local, index);
+  },
+});
+
+// ---------- 地图编辑器 ----------
+const editor = createEditor({
+  onUse: (def) => startGame(def),
+  onHome: () => goHome(),
+  toast,
 });
 
 // ---------- HUD ----------
@@ -107,6 +129,14 @@ const ui = {
   kills: document.getElementById('kills'),
   deaths: document.getElementById('deaths'),
   flash: document.getElementById('damage-flash'),
+};
+const home = {
+  el: document.getElementById('home'),
+  play: document.getElementById('home-play'),
+  editor: document.getElementById('home-editor'),
+  settings: document.getElementById('home-settings'),
+  mapName: document.getElementById('home-map-name'),
+  mapChange: document.getElementById('home-map-change'),
 };
 const gunCtx = ui.gunPreview.getContext('2d');
 let previewWeapon = -1;
@@ -177,6 +207,12 @@ function popScore(el) {
   el.classList.add('pop');
 }
 
+function setMapOpen(v) {
+  if (mapOpen === v) return;
+  mapOpen = v;
+  document.body.classList.toggle('map-open', mapOpen);
+}
+
 // ---------- 视口 ----------
 // 视角宽高以"世界单位"计，scale 为 CSS 像素/世界单位
 const VIEW_MIN_W = 1360; // 最窄视野宽度（世界单位）
@@ -193,8 +229,6 @@ function resize() {
   canvas.style.width = cssW + 'px';
   canvas.style.height = cssH + 'px';
 
-  // 视野基准（世界单位）：保证最窄视野宽 VIEW_MIN_W、最扁视野高 VIEW_MIN_H，不同窗口体验接近。
-  // 比早期 1120×800 拉远约 18%，同屏能看到更多地形与敌人。
   const scale = Math.max(cssW / VIEW_MIN_W, cssH / VIEW_MIN_H);
   view.cssW = cssW;
   view.cssH = cssH;
@@ -206,25 +240,115 @@ function resize() {
 
 window.addEventListener('resize', resize);
 resize();
-camera.snap(local);
+
+// ---------- 主页 / 对局切换 ----------
+function syncHome() {
+  if (home.mapName) home.mapName.textContent = mapstore.getCurrentName();
+}
+
+function goHome() {
+  if (menu.open()) menu.hide();
+  if (editor.isOpen()) editor.close();
+  mode = 'home';
+  setMapOpen(false);
+  document.body.classList.remove('in-editor');
+  document.body.classList.add('in-home');
+  input.clearKeys();
+  syncHome();
+}
+
+function createSession(def) {
+  world = createWorld(def);
+  match = createMatch(world);
+  local = match.local;
+  camera = new Camera(world.w, world.h);
+  camera.lookFactor = settings.lookFactor;
+  camera.followRate = settings.followRate;
+  match.autoReload = settings.autoReload;
+  wasAlive = local.alive;
+  previewWeapon = -1;
+  shownKills = -1;
+  shownDeaths = -1;
+  simTime = 0;
+}
+
+function startGame(def) {
+  if (menu.open()) menu.hide();
+  if (editor.isOpen()) editor.close();
+  const safe = normalizeMapDef(def || mapstore.getCurrentDef());
+  createSession(safe);
+  mode = 'play';
+  setMapOpen(false);
+  document.body.classList.remove('in-home', 'in-editor');
+  input.clearKeys();
+  camera.snap(local);
+  applySettings();
+}
+
+function openEditor() {
+  if (menu.open()) menu.hide();
+  if (mode === 'home') document.body.classList.remove('in-home');
+  mode = 'editor';
+  setMapOpen(false);
+  input.clearKeys();
+  editor.open();
+}
+
+home.play.addEventListener('click', () => {
+  startGame(mapstore.getCurrentDef());
+});
+home.editor.addEventListener('click', () => openEditor());
+home.settings.addEventListener('click', () => menu.show('settings'));
+home.mapChange.addEventListener('click', () => openEditor());
+
+// 初始：打开网址先看到主页；同步「当前地图」
+document.body.classList.add('in-home');
+syncHome();
+applySettings();
 
 // 调试句柄：控制台里可直接查看状态（联机调试也方便）
 window.__game = {
-  world,
-  match,
-  camera,
+  get world() { return world; },
+  get match() { return match; },
+  get local() { return local; },
+  get camera() { return camera; },
+  get mode() { return mode; },
   view,
   input,
   menu,
   deathPicker,
+  editor,
+  mapstore,
+  toast,
   settings,
   applySettings,
+  startGame,
+  goHome,
+  openEditor,
   get mapOpen() { return mapOpen; },
 };
 
 startLoop({
   fixedStep: 1 / 60,
   update(dt) {
+    // 编辑器 / 主页：暂停对局并丢弃游戏输入（编辑器自己的键盘和鼠标由 editor 处理）
+    if (mode === 'editor') {
+      input.consumeJump();
+      input.consumeClick();
+      input.consumeAction('reload');
+      input.consumeAction('map');
+      input.consumeAction('menu');
+      return;
+    }
+    if (mode === 'home') {
+      if (input.consumeAction('menu') && menu.open()) menu.hide();
+      input.consumeJump();
+      input.consumeClick();
+      input.consumeAction('reload');
+      input.consumeAction('map');
+      return;
+    }
+
     // 全局按键：菜单开关（菜单打开时暂停对局）
     if (input.consumeAction('menu')) menu.toggle();
 
@@ -237,6 +361,7 @@ startLoop({
       setMapOpen(false);
       return;
     }
+    if (!local) return;
 
     simTime += dt;
 
@@ -284,6 +409,7 @@ startLoop({
     camera.update(dt, local, input.mouseX, input.mouseY, view);
   },
   render() {
+    if (mode !== 'play' || !world) return;
     syncHud();
     renderer.render({
       world,

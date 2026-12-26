@@ -1,5 +1,7 @@
-// 大地图总览（按住 M 显示，松开收起）：显示整张地图、全部地形、双方位置与朝向、当前镜头视野
+// 大地图总览（按住 M 显示，松开收起）：显示整张地图、全部地形（矩形/椭圆/多边形）、双方位置与朝向、当前镜头视野
 import { TAU } from '../core/math.js';
+import { getMaterial } from '../game/materials.js';
+import { traceSolidPath } from './solidart.js';
 
 const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 
@@ -66,19 +68,16 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
   }
   ctx.stroke();
 
-  // 地形
+  // 地形：按真实形状（矩形/椭圆/多边形）填充材质代表色
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(scale, scale);
   for (const s of world.solids) {
-    if (s.kind === 'ground') ctx.fillStyle = '#1c2650';
-    else if (s.kind === 'block') ctx.fillStyle = '#36467e';
-    else if (s.kind === 'crate') ctx.fillStyle = '#485b9c';
-    else ctx.fillStyle = '#86ece0';
-
-    const sx = X(s.x);
-    const sy = Y(s.y);
-    const sw = s.w * scale;
-    const sh = s.kind === 'plat' ? Math.max(2.5, s.h * scale) : s.h * scale;
-    ctx.fillRect(sx, sy, sw, sh);
+    traceSolidPath(ctx, s);
+    ctx.fillStyle = getMaterial(s.mat).mapColor;
+    ctx.fill();
   }
+  ctx.restore();
 
   // 出生点
   ctx.strokeStyle = 'rgba(94, 234, 212, 0.4)';

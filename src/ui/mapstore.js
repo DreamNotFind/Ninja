@@ -1,0 +1,193 @@
+// 地图本地存储：用户保存的地图列表 + 当前使用的地图 id（localStorage，读写失败时退回内存）
+// localStorage 不可用（隐私模式/Node 测试）时用内存 Map 兜底，接口行为一致。
+import { normalizeMapDef, cloneMapDef, BUILTIN_ID, NAME_MAX } from '../game/mapdef.js';
+import { getBuiltinMapDef } from '../game/world.js';
+
+export const MAPS_KEY = 'ninja.maps.v1';
+export const CURRENT_KEY = 'ninja.currentMap.v1';
+export const MAX_USER_MAPS = 60;
+
+const mem = new Map();
+
+function readRaw(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return mem.has(key) ? mem.get(key) : null;
+  }
+}
+
+function writeRaw(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+    mem.delete(key);
+  } catch {
+    mem.set(key, value);
+  }
+}
+
+function removeRaw(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* 忽略 */
+  }
+  mem.delete(key);
+}
+
+let seq = 0;
+function newId(existing) {
+  for (let tries = 0; tries < 50; tries++) {
+    seq = (seq + 1) % 1296;
+    const id = 'm' + Date.now().toString(36) + seq.toString(36).padStart(2, '0');
+    if (id !== BUILTIN_ID && !existing.has(id)) return id;
+  }
+  return 'm' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+}
+
+// 读取用户地图（按更新时间倒序，过滤非法项与重复 id）
+function loadUser() {
+  let arr;
+  try {
+    arr = JSON.parse(readRaw(MAPS_KEY) || '[]');
+  } catch {
+    arr = [];
+  }
+  if (!Array.isArray(arr)) arr = [];
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id || item.id === BUILTIN_ID || seen.has(item.id)) continue;
+    const def = normalizeMapDef(item);
+    def.id = item.id;
+    if (!Number.isFinite(def.updatedAt)) def.updatedAt = 0;
+    seen.add(item.id);
+    out.push(def);
+    if (out.length >= MAX_USER_MAPS) break;
+  }
+  out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return out;
+}
+
+function saveUser(list) {
+  writeRaw(MAPS_KEY, JSON.stringify(list));
+}
+
+function sanitizeName(name) {
+  const s = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  return (s || '未命名地图').slice(0, NAME_MAX);
+}
+
+// 内置默认地图（只读，不可删改）
+export function getBuiltin() {
+  return getBuiltinMapDef();
+}
+
+// 用户保存的全部地图（副本）
+export function listUserMaps() {
+  return loadUser().map((d) => cloneMapDef(d));
+}
+
+// 编辑器右侧列表：内置地图在最前，其余按更新时间倒序
+export function listMaps() {
+  const builtin = getBuiltin();
+  builtin.updatedAt = 0;
+  return [builtin, ...listUserMaps()];
+}
+
+export function getMap(id) {
+  if (id === BUILTIN_ID) return getBuiltin();
+  if (typeof id !== 'string') return null;
+  const found = loadUser().find((d) => d.id === id);
+  return found ? cloneMapDef(found) : null;
+}
+
+// 保存地图：已有 id 则更新，否则（或内置）分配新 id 新增。返回带 id/updatedAt 的副本
+export function saveMap(def) {
+  const list = loadUser();
+  const existing = new Set(list.map((d) => d.id));
+  let id = def && typeof def.id === 'string' ? def.id : '';
+  let index = id && id !== BUILTIN_ID ? list.findIndex((d) => d.id === id) : -1;
+  if (!id || id === BUILTIN_ID) {
+    id = newId(existing);
+    index = -1;
+  }
+  const now = Date.now();
+  const out = normalizeMapDef({
+    ...def,
+    id,
+    builtin: false,
+    name: sanitizeName(def && def.name),
+    updatedAt: now,
+  });
+  out.id = id;
+  out.updatedAt = now;
+  if (index >= 0) list[index] = out;
+  else {
+    list.unshift(out);
+    while (list.length > MAX_USER_MAPS) list.pop();
+  }
+  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  saveUser(list);
+  return cloneMapDef(out);
+}
+
+export function canDelete(id) {
+  return id !== BUILTIN_ID && loadUser().some((d) => d.id === id);
+}
+
+export function deleteMap(id) {
+  if (id === BUILTIN_ID) return false;
+  const list = loadUser();
+  const next = list.filter((d) => d.id !== id);
+  if (next.length === list.length) return false;
+  saveUser(next);
+  // 删掉的正好是当前使用的地图：退回默认地图
+  if (getCurrentId() === id) setCurrent(BUILTIN_ID);
+  return true;
+}
+
+export function getCurrentId() {
+  const id = readRaw(CURRENT_KEY);
+  if (id === BUILTIN_ID) return BUILTIN_ID;
+  if (typeof id === 'string' && loadUser().some((d) => d.id === id)) return id;
+  return BUILTIN_ID;
+}
+
+export function setCurrent(id) {
+  if (id !== BUILTIN_ID && !loadUser().some((d) => d.id === id)) return false;
+  writeRaw(CURRENT_KEY, id);
+  return true;
+}
+
+export function getCurrentDef() {
+  return getMap(getCurrentId()) || getBuiltin();
+}
+
+export function getCurrentName() {
+  return getCurrentDef().name;
+}
+
+export function clearAll() {
+  removeRaw(MAPS_KEY);
+  removeRaw(CURRENT_KEY);
+}
+
+export const mapstore = {
+  BUILTIN_ID,
+  MAPS_KEY,
+  CURRENT_KEY,
+  getBuiltin,
+  listMaps,
+  listUserMaps,
+  getMap,
+  saveMap,
+  deleteMap,
+  canDelete,
+  getCurrentId,
+  setCurrent,
+  getCurrentDef,
+  getCurrentName,
+  clearAll,
+};

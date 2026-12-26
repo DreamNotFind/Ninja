@@ -1,12 +1,15 @@
-// 场景/地图数据。坐标：原点左上，x 向右，y 向下；矩形用左上角 + 宽高表示。
-// 之后做联机时，这张地图定义可以原样放上服务端做权威碰撞。
+// 场景/地图数据。坐标：原点左上，x 向右，y 向下；形状用包围盒 + 具体几何表示。
+// 内置关卡在这里定义；自定义地图由地图编辑器保存后经 createWorld(def) 生成可玩世界。
+// 之后做联机时，地图定义可以原样放上服务端做权威碰撞。
+import { cloneMapDef, normalizeMapDef, MAP_W, MAP_H, BUILTIN_ID } from './mapdef.js';
+import { segmentSolid } from './geometry.js';
 
-export const WORLD_W = 3600;
-export const WORLD_H = 1600;
+export const WORLD_W = MAP_W;
+export const WORLD_H = MAP_H;
 
 export const SPAWN = { x: 1800, y: 1240 };
 
-// 重生点候选（地面中央 / 左塔顶 / 右塔顶 / 顶部中央平台）
+// 内置地图的重生点候选（地面中央 / 左塔顶 / 右塔顶 / 顶部中央平台）
 export const SPAWN_POINTS = [
   { x: 1800, y: 1240 },
   { x: 500, y: 880 },
@@ -17,33 +20,33 @@ export const SPAWN_POINTS = [
 // 人机初始位置（左塔顶，会自己跳下来接近玩家，给玩家一点开局缓冲）
 export const BOT_SPAWN = { x: 520, y: 880 };
 
-// kind 说明（全部为实体，四面都不能穿透，板子也不能从下方穿上去）：
+// 内置关卡实体（材质 mat 见 materials.js）：
 //   ground —— 地面
 //   block  —— 塔楼/建筑
 //   crate  —— 箱子
 //   plat   —— 悬空板子（薄平台，实心；想上去得靠喷气背包绕到板子上方，或者从相邻路线跳过去）
 export const SOLIDS = [
-  { x: -400, y: 1240, w: 4400, h: 520, kind: 'ground' },
+  { x: -400, y: 1240, w: 4400, h: 520, mat: 'ground' },
 
   // 左侧塔楼 + 顶部箱子
-  { x: 280, y: 880, w: 380, h: 360, kind: 'block' },
-  { x: 320, y: 810, w: 70, h: 70, kind: 'crate' },
+  { x: 280, y: 880, w: 380, h: 360, mat: 'block' },
+  { x: 320, y: 810, w: 70, h: 70, mat: 'crate' },
   // 右侧塔楼 + 顶部箱子
-  { x: 3040, y: 860, w: 360, h: 380, kind: 'block' },
-  { x: 3270, y: 790, w: 70, h: 70, kind: 'crate' },
+  { x: 3040, y: 860, w: 360, h: 380, mat: 'block' },
+  { x: 3270, y: 790, w: 70, h: 70, mat: 'crate' },
 
   // 中央矮台
-  { x: 1520, y: 1050, w: 560, h: 26, kind: 'plat' },
+  { x: 1520, y: 1050, w: 560, h: 26, mat: 'plat' },
   // 左侧路线：矮台 -> 左中 -> 左上 -> 左顶过渡 -> 顶部中央
-  { x: 1060, y: 920, w: 260, h: 24, kind: 'plat' },
-  { x: 720, y: 720, w: 260, h: 24, kind: 'plat' },
-  { x: 1220, y: 740, w: 220, h: 24, kind: 'plat' },
+  { x: 1060, y: 920, w: 260, h: 24, mat: 'plat' },
+  { x: 720, y: 720, w: 260, h: 24, mat: 'plat' },
+  { x: 1220, y: 740, w: 220, h: 24, mat: 'plat' },
   // 顶部中央大平台
-  { x: 1460, y: 560, w: 680, h: 28, kind: 'plat' },
+  { x: 1460, y: 560, w: 680, h: 28, mat: 'plat' },
   // 右侧路线（与左侧基本对称）
-  { x: 2160, y: 740, w: 220, h: 24, kind: 'plat' },
-  { x: 2280, y: 920, w: 260, h: 24, kind: 'plat' },
-  { x: 2620, y: 720, w: 260, h: 24, kind: 'plat' },
+  { x: 2160, y: 740, w: 220, h: 24, mat: 'plat' },
+  { x: 2280, y: 920, w: 260, h: 24, mat: 'plat' },
+  { x: 2620, y: 720, w: 260, h: 24, mat: 'plat' },
 ];
 
 // 场地两端的石柱（纯装饰，位于可活动范围之外）
@@ -59,14 +62,92 @@ const LANTERNS = [
   { x: 2100, y: 588, drop: 16 },
 ];
 
-export function createWorld() {
-  return {
+// 生成内置地图定义（形状均为矩形）
+export function getBuiltinMapDef() {
+  return normalizeMapDef({
+    id: BUILTIN_ID,
+    builtin: true,
+    name: '默认地图',
     w: WORLD_W,
     h: WORLD_H,
-    spawn: { ...SPAWN },
-    spawnPoints: SPAWN_POINTS.map((s) => ({ ...s })),
-    botSpawn: { ...BOT_SPAWN },
-    solids: SOLIDS.map((s) => ({ ...s })),
-    lanterns: LANTERNS.map((l) => ({ ...l })),
+    solids: SOLIDS,
+  });
+}
+
+// 在某一列 x 从地图顶部向下找第一个可站立的表面（返回世界 y 或 null）
+function surfaceYAt(solids, x, h) {
+  let best = null;
+  for (const s of solids) {
+    if (x <= s.x || x >= s.x + s.w) continue;
+    const t = segmentSolid(s, x, -10, x, h + 10);
+    if (t < 0) continue;
+    const y = -10 + t * (h + 20);
+    if (y < -5 || y > h + 5) continue;
+    if (best === null || y < best) best = y;
+  }
+  return best;
+}
+
+// 自定义地图自动生成出生点：在地图横向若干列找最上面的表面
+function autoSpawnPoints(def) {
+  const pts = [];
+  const tryX = (x) => {
+    const y = surfaceYAt(def.solids, x, def.h);
+    if (y === null) return false;
+    for (const p of pts) {
+      if (Math.abs(p.x - x) < 64 && Math.abs(p.y - y) < 40) return false;
+    }
+    pts.push({ x: Math.round(x), y: Math.round(y) });
+    return true;
+  };
+  for (const f of [0.5, 0.2, 0.8, 0.35, 0.65, 0.1, 0.9, 0.27, 0.73]) {
+    if (pts.length >= 6) break;
+    tryX(def.w * f);
+  }
+  if (pts.length < 3) {
+    for (let x = 90; x <= def.w - 90 && pts.length < 6; x += 130) tryX(x);
+  }
+  if (pts.length === 0) {
+    // 空地图兜底：放在地图中上部（没有落脚点时会触发掉出世界回出生点）
+    pts.push({ x: Math.round(def.w / 2), y: Math.round(def.h - 240) });
+  }
+  return pts;
+}
+
+// 用地图定义生成可玩世界。不传参数时生成内置关卡。
+export function createWorld(rawDef) {
+  const def = normalizeMapDef(rawDef || getBuiltinMapDef());
+  const builtin = def.id === BUILTIN_ID || def.builtin === true;
+  let spawnPoints;
+  let spawn;
+  let botSpawn;
+  if (builtin) {
+    spawn = { ...SPAWN };
+    spawnPoints = SPAWN_POINTS.map((s) => ({ ...s }));
+    botSpawn = { ...BOT_SPAWN };
+  } else {
+    spawnPoints = autoSpawnPoints(def);
+    spawn = { ...spawnPoints[0] };
+    // 人机出生点选离玩家初始点最远的那个
+    let far = null;
+    let farD = -1;
+    for (const p of spawnPoints.slice(1)) {
+      const d = Math.hypot(p.x - spawn.x, p.y - spawn.y);
+      if (d > farD) { farD = d; far = p; }
+    }
+    botSpawn = far ? { ...far } : { x: Math.max(40, spawn.x - 180), y: spawn.y };
+  }
+
+  return {
+    id: builtin ? BUILTIN_ID : def.id || 'custom',
+    name: def.name,
+    builtin,
+    w: def.w,
+    h: def.h,
+    spawn,
+    spawnPoints,
+    botSpawn,
+    solids: cloneMapDef(def).solids,
+    lanterns: builtin ? LANTERNS.map((l) => ({ ...l })) : [],
   };
 }

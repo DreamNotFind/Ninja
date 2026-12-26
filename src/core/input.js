@@ -99,6 +99,19 @@ function inUi(target) {
   return !!(target && target.closest && target.closest(UI_SELECTOR));
 }
 
+// 焦点在文本输入类控件里（如地图名称输入框）：不当作游戏按键处理，也不阻止打字
+function isTextEntry(target) {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const t = (target.type || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file'].includes(t);
+  }
+  return false;
+}
+
 export class Input {
   constructor(canvas, bindings = DEFAULT_BINDINGS) {
     this.bindings = bindings;
@@ -121,6 +134,7 @@ export class Input {
         cb(e.code);
         return;
       }
+      if (isTextEntry(e.target)) return; // 正在输入地图名等文本
       if (e.repeat) return;
       if (this._isGameKey(e.code)) e.preventDefault();
       if (this._codesFor('jump').includes(e.code)) this._jumpQueued = true;
