@@ -2430,7 +2430,9 @@ body:has(#lab[open]) #lab-launch { display: none; }
 }
 
 /* ===================== 联机聊天 ===================== */
-#chat { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, 92vw); z-index: 46; pointer-events: none; }
+body.in-net #lab-launch, #chat-form[hidden], .chat-log:empty { display: none; }
+#chat:not(.typing) .chat-log { pointer-events: none; max-height: min(116px, 22vh); }
+#chat { position: fixed; right: 16px; bottom: 96px; width: min(380px, 80vw); z-index: 46; pointer-events: none; }
 #chat[hidden] { display: none; }
 .chat-log {
   display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto;

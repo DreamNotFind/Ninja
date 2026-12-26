@@ -74,6 +74,19 @@ export class Renderer {
       if (!p.alive) continue;
       drawPlayerShadow(ctx, p, world);
       drawNinja(ctx, p, time);
+      if (p.shielded && p.alive) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y - p.height / 2, 35, p.height / 2 + 10, 0, 0, TAU);
+        ctx.fillStyle = 'rgba(255,200,50,0.14)';
+        ctx.fill();
+        ctx.shadowColor = '#ffbf30';
+        ctx.shadowBlur = 12;
+        ctx.strokeStyle = '#ffe589';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+      }
       if (p.slowT > 0) drawFrost(ctx, p, time);
     }
     for (const p of match.players) {

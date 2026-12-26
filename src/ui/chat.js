@@ -15,6 +15,9 @@ export function createChatUI({ send }) {
 
   function addMessage(entry) {
     if (!log) return;
+    root.hidden = false;
+    form.hidden = !open;
+    log.classList.remove('idle');
     const row = document.createElement('div');
     row.className = 'chat-msg' + (entry.self ? ' self' : '');
     const name = document.createElement('b');
@@ -43,6 +46,8 @@ export function createChatUI({ send }) {
 
   function openBox() {
     open = true;
+    form.hidden = false;
+    root.classList.add('typing');
     root.hidden = false;
     log.classList.remove('idle');
     input.value = '';
@@ -51,7 +56,10 @@ export function createChatUI({ send }) {
 
   function closeBox() {
     open = false;
-    root.hidden = true;
+    form.hidden = true;
+    root.classList.remove('typing');
+    log.scrollTop = log.scrollHeight;
+    fadeTimer();
     input.blur();
     input.value = '';
   }

@@ -157,7 +157,7 @@ export class NetSession {
   // 房主管理操作（踢人 / 封禁 / 移交 / 重开 / 公告）
   sendHost(cmd, opts = {}) {
     if (this.client && this.client.isOpen() && this.state !== 'idle') {
-      this.client.send({ t: 'host', cmd, target: opts.target, text: opts.text, reason: opts.reason });
+      this.client.send({ t: 'host', cmd, rules: opts.rules, enabled: opts.enabled, target: opts.target, text: opts.text, reason: opts.reason });
       return true;
     }
     return false;
@@ -181,7 +181,10 @@ export class NetSession {
       this.roster = msg.roster;
       this.rosterMap = buildRosterMap(this.roster);
     }
+    const map = this.mapDef;
     this._resetGame();
+    this.myId = this.you?.id ?? 0;
+    this.mapDef = map;
     this.state = 'lobby';
     this.cb.onRestart && this.cb.onRestart({ room: this.room, roster: this.roster, you: this.you });
   }
@@ -236,9 +239,9 @@ export class NetSession {
     this.client.send({ t: 'list' });
   }
 
-  async createRoom({ name, map, maxPlayers, mode, loadout }) {
+  async createRoom({ name, map, maxPlayers, mode, loadout, practice }) {
     await this.ensureConnected();
-    this.client.send({ t: 'create', name, map, maxPlayers, mode, loadout });
+    this.client.send({ t: 'create', name, map, maxPlayers, mode, loadout, practice });
   }
 
   async joinRoom({ roomId, name, loadout }) {
@@ -376,7 +379,10 @@ export class NetSession {
     }
 
     const ls = Array.isArray(msg.p) ? msg.p.find((s) => s.i === this.myId) : null;
+    match.practice = msg.pr === true;
     applySnapshot(match, msg, this.rosterMap, this.myId);
+    match.roomLab = msg.rules || null;
+    for (const p of match.players) p.lab = match.roomLab;
     this.local = match.local;
 
     // 服务器权威状态已应用：丢弃已确认的输入，把尚未确认的本地输入从服务器状态起重放（预测回滚）

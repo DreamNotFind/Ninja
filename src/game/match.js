@@ -233,6 +233,17 @@ function applyPlayerControl(match, p, ctl, dt, world) {
 // localCtl: 单机本地玩家控制 { left,right,jumpHeld,jumpPressed,crouch,prone,jet,reloadPressed, aim:{x,y}, trigger, triggerPressed, slot }
 // controls: 联机服务器用 Map<playerId, ctl>；ctl 可用 aimAngle 代替 aim
 export function updateMatch(match, dt, localCtl, controls = null) {
+  // 联机角色永不继承单机训练参数，包括冻结输入的帧。
+  if (match.net) for (const player of match.players) {
+    player.lab = match.roomLab || null;
+    if (!player.lab) continue;
+    for (const slot of ['primary', 'secondary']) {
+      const index = player.lab[slot];
+      if (index >= 0 && (player.slots[slot].weapon !== index || player.pending?.[slot] !== undefined)) {
+        selectWeapon(match, player, index, true);
+      }
+    }
+  }
   match.time += dt;
   match.events.length = 0;
 
@@ -251,7 +262,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
       continue;
     }
     if (ctl.frozen) continue; // 联机：该 tick 没有对应输入帧，角色整体保持不动（与客户端预测步数一致）
-    // 单人修改器增益（仅本地主角带 lab，联机 / 人机不影响）：锁定生命、无限弹药、无限喷气
+    // 单人训练或服务器下发的房间参数：锁定生命、无限弹药、无限喷气
     if (p.alive && p.lab) {
       if (p.lab.guard) { p.hp = p.maxHp; p.hitFlash = 0; p.slowT = p.slowAmt = 0; }
       if (p.lab.ammo) { refillSlots(p); p.reloadT = 0; }
@@ -453,9 +464,9 @@ function updateBullets(match, dt) {
       const dmg = b.damage * (headshot ? b.crit || 1 : 1);
 
       // 吸血：命中时给发射者回血
-      if (b.heal) healPlayer(match, b.owner, b.heal);
+      if (b.heal && !victim.shielded && !victim.lab?.guard) healPlayer(match, b.owner, b.heal);
       // 减速：命中使目标移动变慢
-      if (b.slow && victim.alive && !(victim.lab && victim.lab.guard)) applySlow(victim, b.slow.amount, b.slow.time);
+      if (!victim.shielded && b.slow && victim.alive && !(victim.lab && victim.lab.guard)) applySlow(victim, b.slow.amount, b.slow.time);
       damagePlayer(match, victim, dmg, b.owner, b.vx, b.vy, { headshot, x: hx, y: hy });
 
       if (b.explode) {
@@ -546,7 +557,7 @@ function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
   const hits = [];
   for (const p of match.players) {
     if (!p.alive) continue;
-    if (p.lab && p.lab.guard) continue; // 锁定生命：不吃爆炸伤害与击退
+    if (p.shielded || p.lab?.guard) continue; // 锁定生命：不吃爆炸伤害与击退
     const isOwner = p.id === ownerId;
     // 组队模式：爆风不影响队友（也不推动队友）
     if (!isOwner && match.mode === 'teams' && owner && owner.team && p.team === owner.team) continue;
@@ -683,8 +694,9 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   const hx = info.x ?? victim.x;
   const hy = info.y ?? victim.y - victim.height * 0.6;
 
-  if (victim.lab && victim.lab.guard) return; // 锁定生命：不受伤害
-  if (victim !== match.local && ownerId === match.local && match.local.lab) dmg *= match.local.lab.damage || 1;
+  if (victim.shielded || victim.lab?.guard) return; // 锁定生命：不受伤害
+  const source = match.players.find(p => p.id === ownerId);
+  dmg *= match.roomLab?.damage ?? source?.lab?.damage ?? 1;
   victim.hp -= dmg;
   victim.hitFlash = HIT_FLASH_TIME; // 受击闪白（角色本体 + 受伤者红屏）
   victim.hpRegenDelay = HP_REGEN_DELAY; // 受伤重置呼吸回血计时

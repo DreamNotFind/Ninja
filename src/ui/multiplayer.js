@@ -321,11 +321,14 @@ export function createMultiplayerUI({ session, mapstore, toast, getPlayerName, g
     createBtn.textContent = '创建中…';
     setStatus('正在创建房间…');
     try {
+      const practice = document.getElementById('mp-practice').checked;
+      document.getElementById('mp-practice').checked = false;
       await session.createRoom({
         name: getPlayerName(),
         map: def,
         maxPlayers,
         mode,
+        practice,
         loadout: getLoadout(),
       });
     } catch (err) {
@@ -461,7 +464,7 @@ export function createScoreboard() {
       return;
     }
     const { room, mode, roster, players, pings, localId, selfPing } = d;
-    subEl.textContent = `${room.mapName} · ${modeName(mode || room.mode)} · ${roster.length}/${room.maxPlayers} 人 · 房间 #${room.id}`;
+    subEl.textContent = `${room.mapName} · ${room.modeName || modeName(mode || room.mode)} · ${roster.length}/${room.maxPlayers} 人 · 房间 #${room.id}`;
     const rows = roster.map((r) => {
       const p = players ? players.find((q) => q.id === r.id) : null;
       const ping = r.id === localId ? Math.max(0, Number(selfPing) || 0) || (pings && pings[r.id]) || 0 : (pings && pings[r.id]) || r.ping || 0;

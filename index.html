@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.3.0</title>
+  <title>Ninja Arena · v1.4.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
@@ -23,7 +23,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.3.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.4.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button></p>
       <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
         <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
         <fieldset id="cs-fields">
@@ -96,7 +96,7 @@
         <span><kbd>W</kbd> 跳 / 喷气上升</span>
         <span><kbd>1</kbd><kbd>2</kbd> / <kbd>Q</kbd> 主 / 副武器</span>
         <span><kbd>B</kbd> 选武器</span>
-        <span><kbd>F2</kbd> 修改器</span>
+        <span><kbd>F2</kbd> 修改器（联机限房主）</span>
         <span><kbd>左键</kbd> 射击</span>
         <span><kbd>右键</kbd> 喷气</span>
         <span><kbd>C</kbd> 蹲</span>
@@ -144,6 +144,7 @@
               <button type="button" class="seg-btn active" data-mode="ffa" role="radio" aria-checked="true">自由击杀</button>
               <button type="button" class="seg-btn" data-mode="teams" role="radio" aria-checked="false">组队战斗</button>
             </div>
+            <label style="color:#ffda83;display:block;padding:6px 0"><input type="checkbox" id="mp-practice"> 练习房 · 房主可开护盾（H）</label>
             <small class="mp-desc" id="mp-mode-desc">每人拥有不同的主题色与头巾颜色，各自为战</small>
           </div>
           <button type="button" id="mp-create" class="mp-primary">创建房间</button>
@@ -367,7 +368,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.3.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.4.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
@@ -439,6 +440,7 @@
       </header>
       <p id="host-note" class="host-note"></p>
       <div id="host-list" class="host-list"></div>
+      <button type="button" id="host-shield" class="host-restart" disabled>房主护盾（仅练习房）</button>
       <button type="button" id="host-restart" class="host-restart">重开对局（回大厅）</button>
       <form id="host-announce-form" class="host-announce" autocomplete="off">
         <input id="host-announce" type="text" maxlength="140" placeholder="发布公告…" spellcheck="false" />

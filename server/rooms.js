@@ -3,6 +3,7 @@
 import { createWorld } from '../src/game/world.js';
 import { normalizeMapDef, NAME_MAX } from '../src/game/mapdef.js';
 import { createNetMatch, addNetPlayer, removeNetPlayer, updateMatch, selectWeapon, queueWeaponSelect } from '../src/game/match.js';
+import { LAB_DEFAULTS, LAB_SLIDERS, LAB_SWITCHES } from '../src/game/lab.js';
 import { WEAPONS } from '../src/game/weapons.js';
 import { assignPlayerTheme, normalizeMode, GAME_MODES, MIN_ROOM_PLAYERS, MAX_ROOM_PLAYERS } from '../src/game/themes.js';
 import {
@@ -126,7 +127,8 @@ export function createHub(opts = {}) {
       mapW: room.mapDef.w,
       mapH: room.mapDef.h,
       mode: room.mode,
-      modeName: (GAME_MODES[room.mode] || GAME_MODES.ffa).name,
+      practice: room.practice,
+      modeName: (GAME_MODES[room.mode] || GAME_MODES.ffa).name + (room.practice ? ' · 练习房：房主可开护盾' : ''),
       maxPlayers: room.maxPlayers,
       count: room.members.size,
       state: room.state,
@@ -172,7 +174,7 @@ export function createHub(opts = {}) {
     const pings = {};
     for (const m of room.members.values()) pings[m.pid] = Math.max(0, Math.round(m.ping || 0));
     const snap = {
-      t: 'snap',
+      t: 'snap', pr: room.practice, rules: match.roomLab || null,
       tk: room.tick,
       tm: Math.round(match.time * 100) / 100,
       p: match.players.map(packPlayer),
@@ -203,6 +205,7 @@ export function createHub(opts = {}) {
 
     const room = {
       id: makeRoomId(),
+      practice: msg.practice === true,
       hostConnId: state.id,
       mapDef,
       world: createWorld(mapDef),
@@ -400,6 +403,7 @@ export function createHub(opts = {}) {
       return;
     }
     room.match.events.length = 0;
+    if (room.match.roomLab?.[WEAPONS[idx].slot] >= 0) return err(state.conn, '该武器槽已由房主统一配置');
     // 存活时：记入待生效预约，下一次重生才替换对应槽位；阵亡时：立即替换该槽位
     // 两个函数都会把事件推到 match.events；必须在下一帧 updateMatch 清空前及时收集
     const ok = p.alive ? queueWeaponSelect(room.match, p, idx) : selectWeapon(room.match, p, idx);
@@ -546,7 +550,47 @@ export function createHub(opts = {}) {
     }
     const cmd = msg.cmd;
     const target = msg.target;
-    const m = room.members.get(target);
+    const m = [...room.members.values()].find(member => member.pid === target);
+    if (cmd === 'rules') {
+      const input = msg.rules;
+      if (!room.match || room.state !== 'playing' || !input || typeof input !== 'object') return;
+      const rules = { ...LAB_DEFAULTS };
+      for (const [key] of LAB_SWITCHES) {
+        if (key === 'target') continue;
+        if (typeof input[key] !== 'boolean') return err(state.conn, '无效的房间开关');
+        rules[key] = input[key];
+      }
+      for (const [key, , min, max, step] of LAB_SLIDERS) {
+        const value = input[key];
+        if (!Number.isFinite(value) || value < min || value > max) return err(state.conn, '无效的房间倍率');
+        rules[key] = Number((min + Math.round((value-min)/step)*step).toFixed(2));
+      }
+      for (const slot of ['primary','secondary']) {
+        const index = input[slot] ?? -1;
+        if (index !== -1 && (!Number.isInteger(index) || WEAPONS[index]?.slot !== slot)) return err(state.conn, '武器与槽位不符');
+        rules[slot] = index;
+      }
+      const changed = [...LAB_SWITCHES, ...LAB_SLIDERS].filter(([k]) => rules[k] !== LAB_DEFAULTS[k]);
+      for (const slot of ['primary','secondary']) {
+        if (rules[slot] !== -1) changed.push([slot, WEAPONS[rules[slot]].name]);
+      }
+      room.match.roomLab = changed.length ? rules : null;
+      const summary = changed.map(([k,title]) => title + (typeof LAB_DEFAULTS[k] === 'number' ? `×${rules[k]}` : '')).join('、');
+      roomChat(room, {sys:true, text: summary ? `全员规则：${summary}` : '已恢复全员默认参数'});
+      return;
+    }
+    if (cmd === 'shield') {
+      const member = room.members.get(state.id);
+      const match = room.match;
+      const player = match?.players.find(p => p.id === member?.pid);
+      if (!room.practice || room.state !== 'playing' || !match?.net || !match.headless ||
+          member?.conn !== state || !player?.alive || typeof msg.enabled !== 'boolean') {
+        return err(state.conn, '护盾未生效：仅存活的练习房房主可用');
+      }
+      player.shielded = msg.enabled;
+      if (player.shielded) player.slowT = player.slowAmt = player.hitFlash = 0;
+      return;
+    }
 
     if (cmd === 'kick' || cmd === 'ban') {
       if (!m) return err(state.conn, '目标玩家不存在');
@@ -574,6 +618,7 @@ export function createHub(opts = {}) {
     } else if (cmd === 'transfer') {
       if (!m) return err(state.conn, '目标玩家不存在');
       if (m.conn.id === room.hostConnId) return err(state.conn, '你已经是房主');
+      for (const p of room.match?.players || []) p.shielded = false;
       room.hostConnId = m.conn.id;
       broadcastRoom(room);
       roomChat(room, { sys: true, text: `${m.name} 成为了新房主` });

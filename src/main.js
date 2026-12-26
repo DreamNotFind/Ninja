@@ -340,16 +340,19 @@ netSession = new NetSession({
   onGameStart: () => enterNetGame(),
   onDisconnect: (msg) => handleNetDisconnect(msg),
   onError: (msg) => {
-    if (mpUI) mpUI.onError(msg);
+    if (netMode) toast(msg);
+    else if (mpUI) mpUI.onError(msg);
     else toast(msg);
   },
   onBanned: (info) => handleBanned(info),
-  onChat: (msg) => chatUI.addMessage(msg),
+  onChat: (msg) => { if (netMode) chatUI.addMessage(msg); },
   onKicked: (reason) => {
     toast(reason);
     goHome();
   },
   onRestart: (data) => {
+    exitNetMode();
+    goHome();
     // 回到大厅：多人面板重新渲染（仍在同一房间）
     if (mpUI) {
       mpUI.openPanel();
@@ -360,7 +363,7 @@ netSession = new NetSession({
     if (mpUI) mpUI.onConnection(ok);
   },
   onRoster: () => {},
-  onSnapshot: () => {},
+  onSnapshot: syncShieldUI,
   onPing: () => {},
 });
 
@@ -603,6 +606,10 @@ function syncHome() {
 
 function exitNetMode() {
   netMode = false;
+  document.body.classList.remove('in-net');
+  resetShieldUI();
+  if (labPanel.isOpen()) labPanel.close();
+  document.getElementById('chat').hidden = true;
   netCamSnapped = false;
   netSlotClick = null;
   pickerOpen = false;
@@ -725,6 +732,8 @@ function enterNetGame() {
   exitNetMode(); // 先清掉旧状态（分数缓存 / 面板 / 选枪面板等），再设置联机标记
   pickerOpen = false;
   netMode = true;
+  document.body.classList.add('in-net');
+  if (document.getElementById('lab').open) document.getElementById('lab').close();
   netCamSnapped = false;
   netSlotClick = null;
   match.autoReload = true;
@@ -853,8 +862,42 @@ window.__game = {
   },
 };
 
-// 单人训练修改器（F2）：面板挂到调试句柄上，只影响单机（联机 / 编辑器 / 菜单打开时不可用）
-installLabPanel(window.__game);
+// F2 编辑单人或全房规则；H 管理独立的房主护盾。
+const shieldButton = document.getElementById('host-shield');
+let shieldRequest = null;
+function resetShieldUI() {
+  clearTimeout(shieldRequest?.timer);
+  shieldRequest = null;
+}
+function syncShieldUI(current) {
+  if (!netMode || !current.local) return;
+  if (!netSession.you?.host && labPanel.isOpen()) labPanel.close();
+  const allowed = current.practice && netSession.you?.host;
+  shieldButton.disabled = !allowed || !current.local.alive || !!shieldRequest;
+  const caption = !current.practice ? '房主护盾（仅练习房）' : current.local.shielded ? '关闭房主护盾' : '开启房主护盾';
+  if (shieldButton.textContent !== caption) shieldButton.textContent = caption;
+  const host = netSession.you?.host;
+  const active = current.local.shielded === true;
+  if (shieldRequest && (!host || active === shieldRequest.enabled)) {
+    resetShieldUI();
+    toast(!host ? '已移交房主' : active ? '护盾已开启' : '护盾已关闭');
+  }
+  if (ui.hudTag) {
+    const label = `${current.practice ? '练习房' : modeName(current.mode)} #${netSession.room.id}${current.roomLab ? ' · 全员修改中' : ''}${host ? ' · F2 修改器' : ''}${current.practice ? (host ? ' · H 护盾' + (active ? '已开启' : '已关闭') : ' · 房主可开护盾') : ''}`;
+    if (ui.hudTag.textContent !== label) ui.hudTag.textContent = label;
+  }
+}
+shieldButton.onclick = () => {
+  if (!netMode || shieldRequest || !match?.practice || !netSession.you?.host) return;
+  if (!netSession.local?.alive) return toast('请在重生后使用护盾');
+  const enabled = !netSession.local.shielded;
+  if (!netSession.sendHost('shield', { enabled })) return toast('发送失败，请检查连接');
+  shieldRequest = { enabled, timer: setTimeout(() => {
+    resetShieldUI();
+    toast('护盾切换未获确认，请检查连接或房主身份');
+  }, 2500) };
+};
+const labPanel = installLabPanel(window.__game);
 
 // ---------- 联机对局固定步长更新 ----------
 function updateNetPlay(dt) {
@@ -905,7 +948,7 @@ function updateNetPlay(dt) {
   if (!alive || menuOpen || chatOpen || hostOpen) pickerOpen = false;
   else if (pickerPressed) pickerOpen = !pickerOpen;
   // 选枪面板 / 聊天框 / 房主面板打开时与阵亡 / 菜单一样发送中立输入：角色停下、不开火，但服务器时间照常推进
-  const canAct = alive && !menuOpen && !pickerOpen && !chatOpen && !hostOpen;
+  const canAct = alive && !menuOpen && !pickerOpen && !chatOpen && !hostOpen && !labPanel.isOpen();
   setMapOpen(!menuOpen && !pickerOpen && !chatOpen && !hostOpen && alive && input.actionDown('map'));
 
   let ctl;

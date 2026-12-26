@@ -1,7 +1,7 @@
 // 单人训练修改器面板：F2 开关；增益开关 / 倍率滑杆 / 主副武器 / 预设，改动即写入 localStorage
 import { WEAPONS } from '../game/weapons.js';
 import {
-  lab, saveLab, LAB_SWITCHES, LAB_SLIDERS, LAB_PRESETS, LAB_DEFAULTS, labActiveCount,
+  lab as offline, saveLab, LAB_SWITCHES, LAB_SLIDERS, LAB_PRESETS, LAB_DEFAULTS,
 } from '../game/lab.js';
 
 /**
@@ -10,6 +10,7 @@ import {
  */
 export function installLabPanel(game) {
   const $ = (id) => document.getElementById(id);
+  let lab = offline;
   const panel = $('lab');
   const launch = $('lab-launch');
   const main = $('lab-main');
@@ -72,7 +73,8 @@ export function installLabPanel(game) {
       r.style.setProperty('--pct', `${((lab[id] - min) * 100) / (max - min)}%`);
       $(`lab-v-${id}`).value = `${lab[id]}×`;
     }
-    const count = labActiveCount();
+    if (game.netMode) lab.target = false;
+    const count = Object.keys(LAB_DEFAULTS).filter(k => lab[k] !== LAB_DEFAULTS[k]).length;
     const state = count ? `已启用 ${count} 项` : '原始参数';
     const summary = $('lab-summary');
     if (summary) summary.textContent = `${state} · F2 调整生命、弹药、武器与倍率`;
@@ -82,25 +84,39 @@ export function installLabPanel(game) {
       const preset = { ...LAB_DEFAULTS, ...LAB_PRESETS[i][1] };
       b.setAttribute('aria-pressed', String(Object.keys(LAB_DEFAULTS).every((k) => preset[k] === lab[k])));
     });
-    saveLab();
+    if (lab === offline) saveLab();
   }
 
   function open() {
-    if (game.netMode || game.mode === 'editor' || game.menu.open() || (game.readme && game.readme.isOpen()) || panel.open) return;
+    if (game.mode !== 'play' || game.menu.open() || game.readme?.isOpen() || panel.open) return;
+    const online = game.netMode;
+    if (online && !game.net.you?.host) return game.toast('只有房主可以配置全员修改器');
+    if (online && (game.chat.isOpen() || game.host.isOpen() || game.pickerOpen)) return;
+    lab = online ? { ...LAB_DEFAULTS, ...game.match.roomLab } : offline;
+    $('lab-target').style.display = online ? 'none' : '';
+    $('lab-title').textContent = online ? '全员修改器' : '单人修改器';
+    $('lab-note').textContent = online ? '影响所有玩家 · F2 取消' : '自动保存 · F2 收起';
+    sync();
     game.input.clearKeys();
     const p = game.local;
     const saved = game.loadout.saved();
     for (const [el, k] of [[main, 'primary'], [side, 'secondary']]) {
-      el.value = String(p ? p.slots[k].weapon : WEAPONS.findIndex((w) => w.id === saved[k]));
-      el.onchange = () => equip(Number(el.value));
+      el.querySelector('option[value="-1"]')?.remove();
+      if (online) el.add(new Option('自由选择', '-1'), 0);
+      el.value = String(online ? lab[k] ?? -1 : p ? p.slots[k].weapon : WEAPONS.findIndex((w) => w.id === saved[k]));
+      el.onchange = online ? null : () => equip(Number(el.value));
     }
-    $('lab-play').textContent = p ? '继续对局' : '开始单人游戏';
-    $('lab-phase').textContent = p ? '已暂停' : '单人练习';
+    $('lab-play').textContent = online ? '应用到全员' : '继续对局';
+    $('lab-phase').textContent = online ? '房主配置 · 对局不暂停' : '单人练习';
     panel.showModal();
   }
 
   function close() {
     panel.close();
+    if (lab !== offline) {
+      lab = offline;
+      $('lab-on').textContent = '';
+    }
     game.input.clearKeys();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
@@ -120,9 +136,18 @@ export function installLabPanel(game) {
     }
   }
 
-  $('lab-reset').onclick = () => { Object.assign(lab, LAB_DEFAULTS); sync(); };
+  $('lab-reset').onclick = () => {
+    if (game.netMode) main.value = side.value = '-1';
+    Object.assign(lab, LAB_DEFAULTS);
+    sync();
+  };
   $('lab-close').onclick = close;
   $('lab-play').onclick = () => {
+    if (game.netMode) {
+      if (!game.net.you?.host) return close();
+      const rules = { ...lab, target:false, primary:Number(main.value), secondary:Number(side.value) };
+      if (!game.net.sendHost('rules', { rules })) return game.toast('发送失败，请检查连接');
+    }
     close();
     if (game.mode === 'home') $('home-play').click();
   };
@@ -132,7 +157,7 @@ export function installLabPanel(game) {
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (game.mode === 'editor' || game.menu.open() || (game.readme && game.readme.isOpen())) return;
+      if (game.mode !== 'play' || game.menu.open() || (game.readme && game.readme.isOpen())) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat) (panel.open ? close() : open());

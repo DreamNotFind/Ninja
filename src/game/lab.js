@@ -1,4 +1,4 @@
-// 单人训练修改器：只把调节值交给本地玩家（local.lab），联机对局 / 服务器权威模拟完全不受影响。
+// 单人配置只保存在本机；多人对局使用独立的服务器规则。
 // F2 打开面板，可开关各项增益、拖滑杆调倍率、选主副武器、套用预设；数据保存在本地 localStorage。
 export const LAB_DEFAULTS = Object.freeze({
   guard: false,   // 锁定生命：免受伤害与减速

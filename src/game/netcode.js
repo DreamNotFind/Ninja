@@ -61,6 +61,7 @@ export function packPlayer(p) {
     i: p.id,
     x: r1(p.x), y: r1(p.y), vx: r0(p.vx), vy: r0(p.vy),
     a: r3(p.aim), f: p.facing >= 0 ? 1 : -1, h: r1(p.height),
+    sh: p.shielded === true,
     hp: r1(p.hp), mh: r1(p.maxHp), al: p.alive ? 1 : 0, rs: Math.max(0, r1(p.respawn)),
     en: r1(p.energy), ei: r2(p.energyIdle), jp: r2(p.jetPower), jw: r3(p.jetWX), jv: r3(p.jetWY), jt: p.jetting ? 1 : 0,
     ck: r2(p.crouchK), ct: r2(p.crouchT), pt: r2(p.proneT), fl: p.forcedLow ? 1 : 0,
@@ -85,6 +86,7 @@ export function applyPlayerSnap(p, s) {
   p.aim = s.a;
   p.facing = s.f >= 0 ? 1 : -1;
   p.height = s.h;
+  p.shielded = s.sh === true;
   p.hp = s.hp;
   p.maxHp = s.mh;
   p.alive = !!s.al;
