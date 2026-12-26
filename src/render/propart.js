@@ -554,16 +554,83 @@ const DRAW = {
   },
 };
 
+// 装饰模型在地图（游戏内）与编辑器里的统一显示透明度：50%
+export const PROP_ALPHA = 0.5;
+
+// 模型自身的绘制范围（比包围盒略宽：含树冠/摆幅、地面阴影、路灯与水晶光晕）
+function propDrawBox(type) {
+  const { w, h } = propSize(type);
+  const halfW = Math.max(w / 2 + 16, 88);
+  return { x0: -halfW, x1: halfW, y0: -(h + 28), y1: 18 };
+}
+
+// 半透明绘制：整只模型先以不透明画进离屏画布，再整体按 alpha 合成一次。
+// 否则模型内部大量重叠色块各自乘 alpha 会叠加得接近不透明，达不到统一 50% 的观感。
+let propScratch = null;
+
+function drawPropGrouped(ctx, fn, prop, time, alpha, k, box) {
+  if (typeof document === 'undefined') {
+    // 无 DOM 环境（仅测试）退化为直接半透明绘制
+    ctx.save();
+    ctx.translate(prop.x, prop.y);
+    if (prop.flip) ctx.scale(-1, 1);
+    if (k !== 1) ctx.scale(k, k);
+    ctx.globalAlpha = alpha;
+    fn(ctx, time, prop.x || 0);
+    ctx.restore();
+    return;
+  }
+  const bw = box.x1 - box.x0;
+  const bh = box.y1 - box.y0;
+  // 离屏分辨率跟随世界 → 设备像素缩放，避免放大发虚（上限 4 倍控制内存）
+  const m = ctx.getTransform ? ctx.getTransform() : null;
+  const screenScale = m ? Math.hypot(m.a, m.b) : 1;
+  const s = Math.min(4, Math.max(1, screenScale));
+  const rw = Math.max(1, Math.ceil(bw * k * s));
+  const rh = Math.max(1, Math.ceil(bh * k * s));
+  if (!propScratch) propScratch = document.createElement('canvas');
+  if (propScratch.width < rw || propScratch.height < rh) {
+    propScratch.width = Math.max(propScratch.width, rw);
+    propScratch.height = Math.max(propScratch.height, rh);
+  }
+  const sctx = propScratch.getContext('2d');
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.clearRect(0, 0, rw, rh);
+  sctx.save();
+  // 沿用主画布的线帽/拐角设置，保证与不透明绘制一致
+  sctx.lineCap = ctx.lineCap;
+  sctx.lineJoin = ctx.lineJoin;
+  sctx.lineWidth = ctx.lineWidth;
+  sctx.miterLimit = ctx.miterLimit;
+  sctx.font = ctx.font;
+  sctx.textAlign = ctx.textAlign;
+  sctx.textBaseline = ctx.textBaseline;
+  sctx.setTransform(s * k, 0, 0, s * k, -box.x0 * s * k, -box.y0 * s * k);
+  if (prop.flip) sctx.scale(-1, 1);
+  sctx.globalAlpha = 1;
+  sctx.globalCompositeOperation = 'source-over';
+  fn(sctx, time, prop.x || 0);
+  sctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = (ctx.globalAlpha ?? 1) * alpha;
+  ctx.drawImage(propScratch, 0, 0, rw, rh, prop.x + box.x0 * k, prop.y + box.y0 * k, bw * k, bh * k);
+  ctx.restore();
+}
+
 // 画一个装饰模型：prop = { type, x, y, flip }
 export function drawProp(ctx, prop, time = 0, opts = {}) {
   const fn = DRAW[prop.type];
   if (!fn) return;
   const k = opts.scale || 1;
+  if (opts.alpha !== undefined && opts.alpha < 0.999) {
+    drawPropGrouped(ctx, fn, prop, time, opts.alpha, k, propDrawBox(prop.type));
+    return;
+  }
   ctx.save();
   ctx.translate(prop.x, prop.y);
   if (prop.flip) ctx.scale(-1, 1);
   if (k !== 1) ctx.scale(k, k);
-  // 柔和的整体入场透明度（用于编辑器的半透明预览）
   if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
   fn(ctx, time, prop.x || 0);
   ctx.restore();

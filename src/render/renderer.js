@@ -5,7 +5,7 @@ import { raycastSolids } from '../game/combat.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
 import { drawSolid } from './solidart.js';
-import { drawProp } from './propart.js';
+import { drawProp, PROP_ALPHA } from './propart.js';
 import { drawMapOverlay } from './mapview.js';
 
 const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -55,12 +55,12 @@ export class Renderer {
       drawSolid(ctx, s);
     }
 
-    // 装饰模型（树、箱子、路灯...）：纯视觉、不参与碰撞
+    // 装饰模型（树、箱子、路灯...）：纯视觉、不参与碰撞；以 50% 透明度显示（与编辑器一致）
     if (world.props && world.props.length) {
       for (const pr of world.props) {
         if (pr.x + 170 < vx0 || pr.x - 170 > vx1) continue;
         if (pr.y + 20 < vy0 || pr.y - 260 > vy1) continue;
-        drawProp(ctx, pr, time);
+        drawProp(ctx, pr, time, { alpha: PROP_ALPHA });
       }
     }
 

@@ -2,7 +2,7 @@
 // 材质（暗 / 亮 15 种）、背景主题（暗 / 亮 8 种）、装饰模型（12 种，不碰撞）、地图尺寸档位，
 // 撤销重做，保存到本地（mapstore）、导出 / 导入 .json 文件、加载、删除、设为当前并使用。
 // 左侧栏只放「背景 / 材质 / 模型」三个入口，点击后在画布右侧展开素材抽屉。
-// 编辑器里的模型以 50% 透明度绘制（游戏内不透明）；渲染直接复用 drawSolid / drawProp / drawBackdrop，所见即所得。
+// 编辑器里的模型以 50% 透明度绘制（游戏地图内同样是 50%）；渲染直接复用 drawSolid / drawProp / drawBackdrop，所见即所得。
 import { clamp } from '../core/math.js';
 import { MATERIALS, getMaterial } from '../game/materials.js';
 import { BACKGROUNDS, getBackground, normalizeBackground } from '../game/backgrounds.js';
@@ -14,7 +14,7 @@ import {
 import { solidContainsPoint, translateShape, shapeBounds, polygonArea } from '../game/geometry.js';
 import { drawSolid, traceSolidPath } from '../render/solidart.js';
 import { createBackground, drawBackdrop } from '../render/background.js';
-import { drawProp, drawPropIcon } from '../render/propart.js';
+import { drawProp, drawPropIcon, PROP_ALPHA } from '../render/propart.js';
 import * as store from './mapstore.js';
 
 const GRID = 10;
@@ -27,13 +27,13 @@ const PAN_THRESHOLD = 3; // 右键移动超过多少屏幕像素才算拖动平�
 const PASTE_STEP = 40; // Ctrl+V 每次粘贴的错开距离
 const BG_DRAW_TIME = 1.6; // 编辑器里模型 / 背景的静态动画时刻
 const BG_PICK_TIME = 1.2;
-const PROP_EDITOR_ALPHA = 0.5; // 编辑器里模型的显示透明度（游戏内不透明）
+const PROP_EDITOR_ALPHA = PROP_ALPHA; // 模型显示透明度（与游戏地图内一致，均为 50%）
 
 // 左侧三个素材入口 → 右侧抽屉
 const PICKERS = {
   bg: { title: '背景主题', sub: '点击切换地图背景（暗色系 / 亮色系共 8 套，可撤销）' },
   mat: { title: '材质', sub: '选择画笔材质（暗色 9 种 / 亮色 6 种）；选择工具下点选会把选中图形换成该材质' },
-  prop: { title: '装饰模型', sub: '选择后自动切到模型工具，点击画布放置（Shift 翻转）；新模型以 50% 透明度显示，游戏内不透明，不参与碰撞' },
+  prop: { title: '装饰模型', sub: '选择后自动切到模型工具，点击画布放置（Shift 翻转）；以 50% 透明度显示，不参与碰撞' },
 };
 
 const TOOL_NAMES = { select: '选择', rect: '矩形', ellipse: '椭圆', poly: '多边形', prop: '模型', eraser: '橡皮擦' };
@@ -43,7 +43,7 @@ const TOOL_TIPS = {
   rect: '按住左键拖出矩形（Shift 正方形）。',
   ellipse: '按住左键拖出外接矩形得到椭圆（Shift 正圆）。',
   poly: '逐点左键添加；点起点 / 双击 / 回车闭合；右键或 Backspace 退一点；Esc 取消。',
-  prop: '左键放置模型（Shift 翻转，游戏中不透明）；点击左侧「模型」换类型。',
+  prop: '左键放置模型（Shift 翻转，半透明显示）；点击左侧「模型」换类型。',
   eraser: '点中或按住划过图形 / 模型即可删除（可撤销）。',
 };
 const TOOL_BY_KEY = {
@@ -1150,7 +1150,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       drawSolid(ctx, s, { strokeScale });
     }
 
-    // 装饰模型（画在地形之上，与游戏内一致；编辑器中统一 50% 透明度，便于看清遮挡关系）
+    // 装饰模型（画在地形之上，与游戏内一致；统一 50% 透明度，便于看清遮挡关系）
     for (let i = 0; i < doc.props.length; i++) {
       const pr = doc.props[i];
       if (pr.x + 180 < vx0 || pr.x - 180 > vx1 || pr.y + 20 < vy0 || pr.y - 260 > vy1) continue;
