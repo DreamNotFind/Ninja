@@ -14,6 +14,7 @@ import { createMenu } from './ui/menu.js';
 import { createDeathPicker } from './ui/deathpicker.js';
 import { createEditor } from './ui/editor.js';
 import { createMultiplayerUI, createScoreboard } from './ui/multiplayer.js';
+import { createReadmeUI } from './ui/readme.js';
 import { NetSession } from './net/session.js';
 import * as mapstore from './ui/mapstore.js';
 
@@ -38,6 +39,7 @@ let netSlotClick = null;
 let netSession = null;
 let mpUI = null;
 const scoreboard = createScoreboard();
+const readmeUI = createReadmeUI();
 
 // ---------- 轻提示 ----------
 const toastEl = document.getElementById('toast');
@@ -135,6 +137,7 @@ const home = {
   multi: document.getElementById('home-multi'),
   editor: document.getElementById('home-editor'),
   settings: document.getElementById('home-settings'),
+  readme: document.getElementById('home-readme'),
   name: document.getElementById('home-name'),
   mapName: document.getElementById('home-map-name'),
   mapChange: document.getElementById('home-map-change'),
@@ -520,6 +523,7 @@ function goHome() {
   if (menu.open()) menu.hide();
   if (editor.isOpen()) editor.close();
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+  if (readmeUI.isOpen()) readmeUI.close();
   mode = 'home';
   setMapOpen(false);
   document.body.classList.remove('in-editor', 'menu-open');
@@ -593,6 +597,7 @@ function startGame(def) {
   if (menu.open()) menu.hide();
   if (editor.isOpen()) editor.close();
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+  if (readmeUI.isOpen()) readmeUI.close();
   const safe = normalizeMapDef(def || mapstore.getCurrentDef());
   createSession(safe);
   mode = 'play';
@@ -641,6 +646,7 @@ function enterNetGame() {
 function openEditor() {
   if (menu.open()) menu.hide();
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+  if (readmeUI.isOpen()) readmeUI.close();
   if (mode === 'home') document.body.classList.remove('in-home');
   mode = 'editor';
   setMapOpen(false);
@@ -653,7 +659,13 @@ home.play.addEventListener('click', () => {
 });
 home.multi.addEventListener('click', () => {
   if (menu.open()) menu.hide();
+  if (readmeUI.isOpen()) readmeUI.close();
   mpUI.openPanel();
+});
+home.readme.addEventListener('click', () => {
+  if (menu.open()) menu.hide();
+  if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+  readmeUI.open();
 });
 home.editor.addEventListener('click', () => openEditor());
 home.settings.addEventListener('click', () => menu.show('settings'));
@@ -688,6 +700,7 @@ window.__game = {
   openEditor,
   net: netSession,
   scoreboard,
+  readme: readmeUI,
   get mapOpen() { return mapOpen; },
   getPlayerName,
   loadout: {
@@ -844,6 +857,7 @@ startLoop({
     if (mode === 'home') {
       if (input.consumeAction('menu')) {
         if (menu.open()) menu.hide();
+        else if (readmeUI.isOpen()) readmeUI.close();
         else if (mpUI && mpUI.isOpen()) mpUI.closePanel();
       }
       input.consumeJump();

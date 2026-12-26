@@ -6,6 +6,7 @@
   <title>Ninja Arena · 原型</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
+  <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -57,6 +58,13 @@
             <svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7" /><circle cx="16" cy="7" r="2.4" /><circle cx="10" cy="17" r="2.4" /></svg>
           </span>
           <span class="hb-text"><b>设置</b><small>镜头、人机实力、按键绑定与武器库</small></span>
+          <span class="hb-arrow" aria-hidden="true">→</span>
+        </button>
+        <button type="button" id="home-readme" class="home-btn">
+          <span class="hb-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 5.2c2.7-.9 5.3-.6 8 1 2.7-1.6 5.3-1.9 8-1v13c-2.7-.9-5.3-.6-8 1-2.7-1.6-5.3-1.9-8-1z" /><path d="M12 6.2v13" /><path d="M7.2 9.2c1.1-.2 2.2 0 3.2.4M7.2 12.2c1.1-.2 2.2 0 3.2.4M13.6 9.6c1-.4 2.1-.6 3.2-.4M13.6 12.6c1-.4 2.1-.6 3.2-.4" /></svg>
+          </span>
+          <span class="hb-text"><b>玩法说明</b><small>操作键位、武器库、地图编辑器与多人联机规则</small></span>
           <span class="hb-arrow" aria-hidden="true">→</span>
         </button>
       </nav>
@@ -149,6 +157,25 @@
             <button type="button" id="mp-leave" class="mp-ghost">离开房间</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 玩法说明：读取根目录 README.md 并渲染 -->
+  <div id="readme" hidden>
+    <div class="readme-card" role="dialog" aria-modal="true" aria-label="玩法说明" tabindex="-1">
+      <header class="readme-head">
+        <div class="readme-title">
+          <span class="dot" aria-hidden="true"></span>
+          <div>
+            <b>玩法说明</b>
+            <small>操作键位 · 武器库 · 地图编辑 · 多人联机 · 常见问题</small>
+          </div>
+        </div>
+        <button type="button" id="readme-close" class="mp-close" aria-label="关闭">×</button>
+      </header>
+      <div id="readme-body" class="readme-body">
+        <div class="readme-loading">正在加载玩法说明…</div>
       </div>
     </div>
   </div>

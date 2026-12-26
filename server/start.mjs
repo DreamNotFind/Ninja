@@ -2,7 +2,7 @@
 // 用法：node server/start.mjs [--port 5173] [--host 0.0.0.0] [--no-open]
 // Windows 下可直接双击项目根目录的 start-server.bat（等价于本脚本）
 import { spawn } from 'node:child_process';
-import { listenAsync, getLanAddresses } from './dev-server.js';
+import { listenAsync, getLanAddresses } from './static-server.js';
 import { createGameServer } from './game-server.js';
 
 const DEFAULT_PORT = 5173;

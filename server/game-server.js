@@ -1,6 +1,6 @@
 // 游戏服务器：静态文件（主页 / 脚本 / 素材）+ 同端口 WebSocket 联机（/ws）+ 60Hz 权威模拟循环
 // 局域网 / 云端部署都只需一个端口：监听 0.0.0.0 与 PORT 环境变量即可。
-import { createStaticServer, ROOT } from './dev-server.js';
+import { createStaticServer, ROOT } from './static-server.js';
 import { WsConn, wsAccept } from './ws.js';
 import { createHub } from './rooms.js';
 import { INPUT_STEP } from '../src/game/netcode.js';
