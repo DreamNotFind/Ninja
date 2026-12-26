@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.2.0</title>
+  <title>Ninja Arena · v1.3.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
@@ -23,7 +23,23 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.2.0 · 更新日志</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.3.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button></p>
+      <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
+        <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
+        <fieldset id="cs-fields">
+          <button id="cs-close" style="float:right">关闭</button><h2>个人云存档</h2>
+          <p>同步昵称、设置、键位、配枪、训练配置与自制地图。仅上传已在本机保存的内容。</p>
+          <div id="cs-login">
+            <button id="cs-wechat">微信登录</button><br>
+            <input id="cs-phone" type="tel" maxlength="11" autocomplete="tel" placeholder="手机号" aria-label="手机号"><button id="cs-send">获取验证码</button><br>
+            <input id="cs-token" inputmode="numeric" autocomplete="one-time-code" placeholder="短信验证码" aria-label="短信验证码"><button id="cs-verify">登录 / 注册</button>
+          </div>
+          <div hidden id="cs-actions"><button id="cs-save">保存到云端</button><button id="cs-load">恢复到本机</button><button id="cs-out">退出登录</button><p>退出后本机存档仍保留。请勿在共用设备上恢复私人存档。</p></div>
+          <p id="cs-status" role="status"></p>
+        </fieldset>
+      </dialog>
+      <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+      <script type="module" src="./src/cloud.js"></script>
 
       <label class="home-name" for="home-name">
         <span class="home-name-label">玩家名称</span>
@@ -351,7 +367,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.2.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.3.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
