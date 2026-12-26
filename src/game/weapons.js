@@ -24,10 +24,10 @@
 //   color     主题色（hex）：弹道 / 命中特效 / 武器库与 HUD 槽位的强调色
 //
 // 特殊字段（可选，只有部分武器带；缺省即不触发对应机制）：
-//   pierce 可额外穿透的敌人数量（穿透子弹不会消失，从命中点继续，每穿过一个敌人减 1）
-//   explode { radius 爆风半径, damage 中心爆风伤害, min 边缘伤害, selfMult 自伤倍率, knock 爆风击退 }；爆风伤害在 min~damage 间按距离衰减
-//   heal   命中敌人时给自己回复的生命，不超过生命上限
-//   slow   { amount 减速比例, time 持续秒数 }；重复命中取更强效果并刷新时长
+//   pierce    可额外穿透的敌人数量（穿透子弹不会消失，从命中点继续，每穿过一个敌人减 1）
+//   explode   { radius 爆风半径, damage 中心爆风伤害, min 边缘伤害, selfMult 自伤倍率, knock 爆风击退 }；爆风伤害在 min~damage 间按距离衰减
+//   heal      命中敌人时给自己回复的生命，不超过生命上限
+//   slow      { amount 减速比例, time 持续秒数 }；重复命中取更强效果并刷新时长
 export const WEAPONS = [
   // ==================== 主武器 ====================
   {
@@ -205,7 +205,7 @@ export const WEAPONS = [
     interval: 0.05,
     damage: 2.2,
     headshot: 1.05,
-    pellets: 2,
+    pellets: 5,
     spread: 0.22,
     speed: 1250,
     range: 300,
@@ -297,7 +297,7 @@ export const WEAPONS = [
     kind: 'beam',
     auto: true,
     interval: 0.15,
-    damage: 10,
+    damage: 5,
     headshot: 1.25,
     pellets: 1,
     spread: 0.02,
@@ -309,7 +309,7 @@ export const WEAPONS = [
     muzzle: 26,
     muzzleY: -1.6,
     color: '#7dffa8',
-    heal: 2,
+    heal: 3,
   },
   {
     id: 'cryo',

@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Ninja.io 风格的 2D 横版多人射击网页游戏（局域网联机筹备中）",
   "scripts": {
+    "start": "node server/start.mjs",
     "dev": "node server/dev-server.js",
-    "start": "node server/dev-server.js"
+    "serve": "node server/dev-server.js"
   }
 }
