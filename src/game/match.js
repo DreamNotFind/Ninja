@@ -44,6 +44,7 @@ function baseMatch(world, opts = {}) {
     bullets: [],
     particles: [],
     nextId: 1,
+    bulletSeq: 0, // 子弹唯一编号（联机快照里带 id，客户端据此在两次快照之间连续外推）
     local: null, // 本地玩家（单机主角 / 联机客户端自己的角色；服务器权威模拟中为 null）
     bot: null,
     botSkill: getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL).id, // 人机实力档位（设置面板可改）
@@ -247,6 +248,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
       p.triggerPressed = false;
       continue;
     }
+    if (ctl.frozen) continue; // 联机：该 tick 没有对应输入帧，角色整体保持不动（与客户端预测步数一致）
     applyPlayerControl(match, p, ctl, dt, world);
   }
 
@@ -255,6 +257,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
 
   // ---- 通用：冷却、回血、换弹、开火、重生 ----
   for (const p of match.players) {
+    if (!p.isBot && controls && controls.get(p.id) && controls.get(p.id).frozen) continue; // 输入未到达的 tick 整体冻结
     p.muzzleFlash = Math.max(0, p.muzzleFlash - dt);
     p.recoil = Math.max(0, p.recoil - dt * 11);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
@@ -374,6 +377,7 @@ function tryFire(match, p) {
     }
     const a = p.aim + offset;
     match.bullets.push({
+      id: ++match.bulletSeq,
       x: m.x,
       y: m.y,
       vx: Math.cos(a) * w.speed,

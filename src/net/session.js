@@ -31,6 +31,18 @@ export class NetSession {
     this._pingSeq = 0;
     this._pingSent = new Map();
     this._connected = false;
+    // 远端玩家插值：保存最近若干条快照的 tick 与各玩家坐标，显示时钟固定落后最新快照约 2 tick
+    this.snapHistory = [];
+    this.latestTk = 0;
+    this.displayTick = 0;
+    this._dispInit = false;
+  }
+
+  _resetInterp() {
+    this.snapHistory = [];
+    this.latestTk = 0;
+    this.displayTick = 0;
+    this._dispInit = false;
   }
 
   // ---------- 连接 ----------
@@ -121,6 +133,7 @@ export class NetSession {
     this.local = null;
     this.history = [];
     this.pings = {};
+    this._resetInterp();
     this.cb.onConnection && this.cb.onConnection(false);
     if (wasPlaying) this.cb.onDisconnect && this.cb.onDisconnect('与服务器的连接已断开');
     else this.cb.onClosed && this.cb.onClosed();
@@ -179,6 +192,7 @@ export class NetSession {
     this.inputSeq = 0;
     this.pings = {};
     this.mapDef = null;
+    this._resetInterp();
   }
 
   // ---------- 消息处理 ----------
@@ -247,6 +261,7 @@ export class NetSession {
     this.history = [];
     this.inputSeq = 0;
     this.pings = {};
+    this._resetInterp();
     this.state = 'playing';
   }
 
@@ -254,6 +269,18 @@ export class NetSession {
     if (this.state !== 'playing' || !this.match) return;
     const match = this.match;
     if (msg.pg && typeof msg.pg === 'object') this.pings = msg.pg;
+
+    // 记录本帧快照（只留插值所需的 tick 与坐标），供远端玩家在相邻快照之间平滑插值
+    const tk = Number.isFinite(msg.tk) ? msg.tk : this.latestTk;
+    if (Array.isArray(msg.p)) {
+      this.latestTk = tk;
+      this.snapHistory.push({
+        tk,
+        p: msg.p.map((s) => ({ i: s.i, x: s.x, y: s.y, al: s.al })),
+      });
+      if (this.snapHistory.length > 20) this.snapHistory.splice(0, this.snapHistory.length - 20);
+    }
+
     const ls = Array.isArray(msg.p) ? msg.p.find((s) => s.i === this.myId) : null;
     applySnapshot(match, msg, this.rosterMap, this.myId);
     this.local = match.local;
@@ -301,8 +328,21 @@ export class NetSession {
   stepVisual(dt) {
     const match = this.match;
     if (!match) return;
+    if (this.snapHistory.length) {
+      const target = this.latestTk - 2; // 落后最新快照 2 tick（约 33ms）作为插值缓冲
+      if (!this._dispInit) {
+        this.displayTick = Math.max(0, target);
+        this._dispInit = true;
+      } else {
+        this.displayTick += dt * 60;
+        const diff = target - this.displayTick;
+        if (diff > 6 || diff < -10) this.displayTick = Math.max(0, target);
+        else this.displayTick += diff * Math.min(1, dt * 2.5);
+        if (this.displayTick > this.latestTk - 0.35) this.displayTick = this.latestTk - 0.35;
+      }
+    }
     extrapolateBullets(match, dt);
-    smoothRemotePlayers(match, dt);
+    smoothRemotePlayers(match, dt, this.snapHistory, this.displayTick);
     updateCosmetic(match, dt);
   }
 

@@ -11,6 +11,7 @@ import {
 const MAX_ROOMS = 60;
 const MAX_PENDING_EVENTS = 140;
 const MAX_BUFFERED = 700 * 1024; // 发送缓冲超过它时跳过一次快照
+const MAX_INPUT_QUEUE = 8; // 每个玩家最多缓存的输入帧数（约 133ms），超出时丢弃最旧的
 
 // 参与持续状态的输入位（边沿位单独处理）
 const HELD_MASK =
@@ -42,9 +43,23 @@ function cleanMapDef(raw) {
   return def;
 }
 
-function makeInput() {
-  return { seq: 0, held: 0, aim: 0, jumpPressed: false, triggerPressed: false, reloadPressed: false, slot: null };
+const FROZEN_CTL = { frozen: true }; // 本 tick 没有收到该玩家的输入：角色保持上一帧状态不动
+
+// 把客户端输入消息解析成一条独立的输入帧（放进队列，由服务器每 tick 消费一条）
+function inputFromMsg(msg) {
+  const keys = Number.isFinite(msg.keys) ? (msg.keys >>> 0) : 0;
+  const sc = slotCmdFromKeys(keys);
+  return {
+    seq: Number.isFinite(msg.seq) ? Math.max(0, Math.floor(msg.seq)) : 0,
+    held: keys & HELD_MASK,
+    aim: Number.isFinite(msg.aim) ? msg.aim : 0,
+    jumpPressed: !!(keys & (1 << 3)),
+    triggerPressed: !!(keys & (1 << 8)),
+    reloadPressed: !!(keys & (1 << 9)),
+    slot: sc === 'primary' ? 'primary' : sc === 'secondary' ? 'secondary' : sc === 'swap' ? 'swap' : null,
+  };
 }
+
 
 function ctlFromInput(inp) {
   const h = inp.held;
@@ -213,7 +228,9 @@ export function createHub() {
       team: theme.team,
       ping: 0,
       loadout,
-      input: makeInput(),
+      // 输入按帧排队：客户端每个固定步长发一帧，服务器每个 tick 消费一帧，
+      // 队列为空时该玩家本 tick 保持静止（不推进物理），与客户端「这一帧没有固定步长就没有预测」完全一致
+      queue: [],
     };
     room.members.set(state.id, member);
     state.room = room;
@@ -267,7 +284,7 @@ export function createHub() {
     if (room.state !== 'waiting') return;
     room.match = createNetMatch(room.world, { mode: room.mode });
     for (const m of room.members.values()) {
-      m.input = makeInput();
+      m.queue.length = 0;
       addNetPlayer(room.match, {
         id: m.pid,
         name: m.name,
@@ -297,16 +314,8 @@ export function createHub() {
     if (!room || room.state !== 'playing' || !room.match) return;
     const member = room.members.get(state.id);
     if (!member) return;
-    const inp = member.input;
-    const keys = Number.isFinite(msg.keys) ? (msg.keys >>> 0) : 0;
-    inp.held = keys & HELD_MASK;
-    if (keys & (1 << 3)) inp.jumpPressed = true;
-    if (keys & (1 << 8)) inp.triggerPressed = true;
-    if (keys & (1 << 9)) inp.reloadPressed = true;
-    const sc = slotCmdFromKeys(keys);
-    if (sc) inp.slot = sc === 'primary' ? 'primary' : sc === 'secondary' ? 'secondary' : sc === 'swap' ? 'swap' : null;
-    if (Number.isFinite(msg.aim)) inp.aim = msg.aim;
-    if (Number.isFinite(msg.seq)) inp.seq = Math.max(0, Math.floor(msg.seq));
+    member.queue.push(inputFromMsg(msg));
+    if (member.queue.length > MAX_INPUT_QUEUE) member.queue.splice(0, member.queue.length - MAX_INPUT_QUEUE);
   }
 
   function handleSelect(state, msg) {
@@ -346,15 +355,22 @@ export function createHub() {
     const match = room.match;
     if (!match) return;
     const controls = new Map();
-    for (const m of room.members.values()) controls.set(m.pid, ctlFromInput(m.input));
+    const seqs = new Map();
+    for (const m of room.members.values()) {
+      // 每 tick 消费队列里最旧的一条输入：客户端每个固定步长恰好对应一帧输入，预测和服务器的步数一一对应
+      if (!m.queue.length) {
+        controls.set(m.pid, FROZEN_CTL); // 队列为空（这一帧客户端没有固定步长输入）：保持静止，不额外推进
+        continue;
+      }
+      const inp = m.queue.shift();
+      controls.set(m.pid, ctlFromInput(inp));
+      seqs.set(m.pid, inp.seq);
+    }
     updateMatch(match, dt, null, controls);
     for (const m of room.members.values()) {
       const p = match.players.find((q) => q.id === m.pid);
-      if (p) p.lastSeq = m.input.seq;
-      m.input.jumpPressed = false;
-      m.input.triggerPressed = false;
-      m.input.reloadPressed = false;
-      m.input.slot = null;
+      const seq = seqs.get(m.pid);
+      if (p && seq !== undefined) p.lastSeq = seq;
     }
     room.tick++;
     pushEvents(room, match.events);

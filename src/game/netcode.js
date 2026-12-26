@@ -133,24 +133,41 @@ export function applyPlayerSnap(p, s) {
 
 export function packBullet(b) {
   return {
+    i: b.id || 0,
     x: r1(b.x), y: r1(b.y), vx: r0(b.vx), vy: r0(b.vy),
     c: b.color || '#ffffff', k: b.kind || 'bullet', l: r1(b.life), m: r1(b.maxLife),
   };
 }
 
+// 子弹按 id 对应：两次快照之间客户端已经在本地外推，快照里的位置因网络延迟会“落后”于画面当前位置，
+// 直接覆盖会让子弹每 33ms 回跳一次；因此已存在的子弹保留当前外推位置，只更新速度/剩余寿命（偏差过大才重新对齐）
 export function applyBullets(match, list) {
   const src = Array.isArray(list) ? list : [];
-  match.bullets = src.map((b) => ({
-    x: b.x,
-    y: b.y,
-    vx: b.vx,
-    vy: b.vy,
-    color: b.c || '#ffffff',
-    kind: b.k || 'bullet',
-    life: b.l,
-    maxLife: b.m || b.l || 1,
-    hit: null,
-  }));
+  const prev = new Map();
+  for (const b of match.bullets || []) {
+    if (b && b.id) prev.set(b.id, b);
+  }
+  match.bullets = src.map((b) => {
+    const old = b.i ? prev.get(b.i) : null;
+    let x = b.x;
+    let y = b.y;
+    if (old && Math.hypot(old.x - b.x, old.y - b.y) < 220) {
+      x = old.x;
+      y = old.y;
+    }
+    return {
+      id: b.i || 0,
+      x,
+      y,
+      vx: b.vx,
+      vy: b.vy,
+      color: b.c || '#ffffff',
+      kind: b.k || 'bullet',
+      life: b.l,
+      maxLife: b.m || b.l || 1,
+      hit: null,
+    };
+  });
 }
 
 // 应用整帧快照：创建/更新/移除玩家与子弹，绑定本地玩家
@@ -215,23 +232,62 @@ export function replayMovement(p, ctl, dt, world) {
   );
 }
 
-// 远端玩家平滑：以最新快照位置为基准按速度外推，再把显示位置快速但不生硬地拉过去
-export function smoothRemotePlayers(match, dt) {
+// 远端玩家表现：
+// 1) 有快照历史时，按 displayTick（固定晚于最新快照约 2 tick）在相邻两条快照之间插值，
+//    画面以稳定 60Hz 沿真实轨迹匀速移动，不受 30Hz 快照节拍和网络抖动影响；
+// 2) 历史不足时退回「按速度外推 + 指数拉近」的兜底平滑。
+export function smoothRemotePlayers(match, dt, history = null, displayTick = null) {
+  let a = null;
+  let b = null;
+  if (Array.isArray(history) && history.length >= 2 && typeof displayTick === 'number') {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].tk <= displayTick) {
+        a = history[i];
+        b = history[i + 1] || null;
+        break;
+      }
+    }
+    if (!a) {
+      a = history[0];
+      b = history[1];
+    }
+  }
+  const useInterp = !!(a && b);
+  const span = useInterp ? b.tk - a.tk : 0;
+  const u = useInterp && span > 0 ? Math.max(0, Math.min(1, (displayTick - a.tk) / span)) : 1;
+
   for (const p of match.players) {
     if (p === match.local || !p.alive) continue;
-    p._snapAge = Math.min(0.15, (p._snapAge || 0) + dt);
-    const lead = Math.min(p._snapAge, 0.085);
-    const tx = (p._tx ?? p.x) + p.vx * lead;
-    const ty = (p._ty ?? p.y) + p.vy * lead;
-    const dx = tx - p.x;
-    const dy = ty - p.y;
-    if (Math.hypot(dx, dy) > 160) {
-      p.x = tx;
-      p.y = ty;
-    } else {
-      const k = Math.min(1, dt * 24);
-      p.x += dx * k;
-      p.y += dy * k;
+    let placed = false;
+    if (useInterp) {
+      const sa = a.p.find((q) => q.i === p.id);
+      const sb = b.p.find((q) => q.i === p.id);
+      if (sa && sb && sa.al && sb.al) {
+        const dx = sb.x - sa.x;
+        const dy = sb.y - sa.y;
+        // 同一次存活期间才插值；重生 / 传送（位移突变）直接取新位置
+        if (Math.hypot(dx, dy) <= 240) {
+          p.x = sa.x + dx * u;
+          p.y = sa.y + dy * u;
+          placed = true;
+        }
+      }
+    }
+    if (!placed) {
+      p._snapAge = Math.min(0.15, (p._snapAge || 0) + dt);
+      const lead = Math.min(p._snapAge, 0.085);
+      const tx = (p._tx ?? p.x) + p.vx * lead;
+      const ty = (p._ty ?? p.y) + p.vy * lead;
+      const dx = tx - p.x;
+      const dy = ty - p.y;
+      if (Math.hypot(dx, dy) > 160) {
+        p.x = tx;
+        p.y = ty;
+      } else {
+        const k = Math.min(1, dt * 24);
+        p.x += dx * k;
+        p.y += dy * k;
+      }
     }
     // 跑步动画相位：本地按速度推进
     if (p.onGround && Math.abs(p.vx) > 24) {
