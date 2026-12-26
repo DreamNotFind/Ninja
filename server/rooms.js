@@ -20,6 +20,9 @@ const MAX_ROOM_OPS = 20; // 10 秒内创建 / 加入 / 离开房间的操作上�
 const ROOM_OP_WINDOW_MS = 10000;
 const MAX_INPUT_KEYS = 0xfff; // 合法输入位：位 0..9 动作 + 位 10..11 槽位命令
 const MAX_AIM = 16; // 正常瞄准角来自 atan2（±π）；超出 ±16 视为篡改
+const CHAT_MAX_LEN = 140; // 单条聊天最大字符数
+const CHAT_MAX_PER_SEC = 4; // 每秒聊天上限（防刷屏）
+const CHAT_HISTORY = 50; // 服务器保留最近聊天条数（新加入者可见）
 
 // 参与持续状态的输入位（边沿位单独处理）
 const HELD_MASK =
@@ -210,6 +213,7 @@ export function createHub(opts = {}) {
       match: null,
       tick: 0,
       pendingEvents: [],
+      chat: [], // 最近聊天记录（新加入者可见）
     };
     rooms.set(room.id, room);
     addMember(state, room, name, cleanLoadout(msg.loadout));
@@ -222,6 +226,7 @@ export function createHub(opts = {}) {
       map: room.mapDef,
       state: room.state,
       mode: room.mode,
+      chat: room.chat,
     });
   }
 
@@ -283,6 +288,7 @@ export function createHub(opts = {}) {
       map: room.mapDef,
       state: room.state,
       mode: room.mode,
+      chat: room.chat,
     });
     broadcastRoom(room);
   }
@@ -495,6 +501,132 @@ export function createHub(opts = {}) {
     return false;
   }
 
+  // 聊天：清理文本 + 限频 + 广播给房间所有人（含发送者），并记入房间聊天历史
+  function handleChat(state, msg) {
+    if (state.banned) return;
+    const room = state.room;
+    if (!room) return;
+    const member = room.members.get(state.id);
+    if (!member) return;
+
+    const t = anti.now();
+    if (t - state.chatWinStart >= 1000) {
+      state.chatWinStart = t;
+      state.chatCount = 0;
+    }
+    state.chatCount++;
+    if (state.chatCount > CHAT_MAX_PER_SEC) {
+      enforce(state, 'msgFlood');
+      return;
+    }
+
+    const text = cleanName(typeof msg.text === 'string' ? msg.text : '');
+    if (!text) return;
+    const entry = {
+      id: member.pid,
+      name: member.name,
+      color: member.color,
+      text,
+      ts: Math.round(t),
+    };
+    room.chat.push(entry);
+    if (room.chat.length > CHAT_HISTORY) room.chat.splice(0, room.chat.length - CHAT_HISTORY);
+    const out = JSON.stringify({ t: 'chat', id: entry.id, name: entry.name, color: entry.color, text: entry.text });
+    for (const m of room.members.values()) m.conn.conn.send(out);
+  }
+
+  // 房主管理操作：踢人 / 封禁 / 移交房主 / 重开对局 / 广播公告。仅房主可用，服务器校验权限（越权计入反作弊）
+  function handleHost(state, msg) {
+    if (state.banned) return;
+    const room = state.room;
+    if (!room) return;
+    if (state.id !== room.hostConnId) {
+      if (!enforce(state, 'unauthorized')) err(state.conn, '只有房主可以执行此操作');
+      return;
+    }
+    const cmd = msg.cmd;
+    const target = msg.target;
+    const m = room.members.get(target);
+
+    if (cmd === 'kick' || cmd === 'ban') {
+      if (!m) return err(state.conn, '目标玩家不存在');
+      if (m.conn.id === room.hostConnId) return err(state.conn, '不能对自己操作');
+      if (cmd === 'ban') {
+        // 用目标连接的身份标识封禁 10 分钟，并把同一标识的所有连接一起踢出
+        const key = m.conn.key;
+        const info = anti.ban(key, 'hostBan', anti.now());
+        const payload = JSON.stringify(banPayload(info));
+        for (const s of [...conns]) {
+          if (s.key !== key) continue;
+          try { s.conn.send(payload); } catch { /* 忽略 */ }
+          const sm = room.members.get(s.id);
+          if (sm) leaveMember(room, s, sm);
+          s.banned = true;
+          conns.delete(s);
+          try { s.conn.close?.(4003, 'banned'); } catch { /* 忽略 */ }
+        }
+      } else {
+        // 踢出：通知目标并移除
+        try { m.conn.conn.send(JSON.stringify({ t: 'kicked', by: cmd, reason: msg.reason || '被房主踢出房间' })); } catch { /* 忽略 */ }
+        leaveMember(room, m.conn, m);
+      }
+      broadcastRoom(room);
+    } else if (cmd === 'transfer') {
+      if (!m) return err(state.conn, '目标玩家不存在');
+      if (m.conn.id === room.hostConnId) return err(state.conn, '你已经是房主');
+      room.hostConnId = m.conn.id;
+      broadcastRoom(room);
+      roomChat(room, { sys: true, text: `${m.name} 成为了新房主` });
+    } else if (cmd === 'restart') {
+      // 重开对局：回到等待状态，清空对局与事件，所有玩家回大厅
+      room.state = 'waiting';
+      room.match = null;
+      room.tick = 0;
+      room.pendingEvents = [];
+      for (const mm of room.members.values()) {
+        mm.queue.length = 0;
+        mm.seenSeq = 0;
+      }
+      const msg2 = JSON.stringify({ t: 'restart', room: roomInfo(room), roster: rosterOf(room) });
+      for (const mm of room.members.values()) mm.conn.conn.send(msg2);
+      roomChat(room, { sys: true, text: '房主重开了对局，回到大厅等待开始' });
+    } else if (cmd === 'announce') {
+      const text = cleanName(typeof msg.text === 'string' ? msg.text : '');
+      if (!text) return;
+      roomChat(room, { sys: true, text: `【公告】${text}` });
+    } else {
+      enforce(state, 'unknownType');
+    }
+  }
+
+  // 系统 / 公告消息：带名字与颜色统一走聊天通道广播并记入历史
+  function roomChat(room, entry) {
+    const out = {
+      t: 'chat',
+      id: 0,
+      name: entry.sys ? '系统' : entry.name,
+      color: entry.sys ? '#ffd166' : (entry.color || '#ffffff'),
+      text: entry.text,
+      sys: !!entry.sys,
+    };
+    room.chat.push(out);
+    if (room.chat.length > CHAT_HISTORY) room.chat.splice(0, room.chat.length - CHAT_HISTORY);
+    const text = JSON.stringify(out);
+    for (const m of room.members.values()) m.conn.conn.send(text);
+  }
+
+  // 从房间里移除一名成员（踢人 / 封禁用；复用 leaveRoom 的逻辑但直接操作目标连接）
+  function leaveMember(room, targetState, member) {
+    room.members.delete(targetState.id);
+    if (room.match) removeNetPlayer(room.match, member.pid);
+    if (room.members.size === 0) {
+      rooms.delete(room.id);
+      return;
+    }
+    targetState.room = null;
+    try { targetState.conn.send(JSON.stringify({ t: 'left' })); } catch { /* 忽略 */ }
+  }
+
   function handleMessage(state, text) {
     if (state.banned) return;
     // 每条连接的消息速率限制（正常约 60~62 条/秒；留出抖动与重连余量）
@@ -545,6 +677,12 @@ export function createHub(opts = {}) {
       case 'select':
         handleSelect(state, msg);
         break;
+      case 'chat':
+        handleChat(state, msg);
+        break;
+      case 'host':
+        handleHost(state, msg);
+        break;
       case 'ping':
         send(state.conn, { t: 'pong', id: msg.id, ts: msg.ts });
         break;
@@ -581,6 +719,8 @@ export function createHub(opts = {}) {
       inputWinStart: 0,
       inputCount: 0,
       roomOps: [],
+      chatWinStart: 0,
+      chatCount: 0,
     };
     // 封禁期内直接拒绝连接（并告知剩余时间与原因）
     const active = anti.checkBan(state.key);

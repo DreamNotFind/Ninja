@@ -34,6 +34,7 @@ export class NetSession {
     this._banned = false; // 收到服务器封禁通知后置位，关闭连接时不再弹普通断线提示
     this._banMsg = '';
     this.ban = null; // 最近一次封禁信息（剩余毫秒 / 原因）
+    this.chat = []; // 聊天记录 [{ id, name, color, text, self }]
     // 远端玩家插值：保存最近若干条快照的 tick 与各玩家坐标，显示时钟固定落后最新快照约 2 tick
     this.snapHistory = [];
     this.latestTk = 0;
@@ -70,6 +71,9 @@ export class NetSession {
     });
     c.on('pong', (msg) => this._handlePong(msg));
     c.on('banned', (msg) => this._handleBanned(msg));
+    c.on('chat', (msg) => this._handleChat(msg));
+    c.on('kicked', (msg) => this._handleKicked(msg));
+    c.on('restart', (msg) => this._handleRestart(msg));
     c.on('error', (msg) => {
       if (this.cb.onError) this.cb.onError(msg && msg.msg ? msg.msg : '服务器返回了错误');
     });
@@ -125,6 +129,61 @@ export class NetSession {
     this.selfPing = Math.min(9999, rtt);
     if (this.client && this.client.isOpen()) this.client.send({ t: 'stat', ping: this.selfPing });
     this.cb.onPing && this.cb.onPing(this.selfPing);
+  }
+
+  _handleChat(msg) {
+    if (!msg || typeof msg.text !== 'string') return;
+    const entry = {
+      id: msg.id,
+      name: msg.name || '无名忍者',
+      color: msg.color || '#ffffff',
+      text: msg.text,
+      self: msg.id === this.myId,
+    };
+    this.chat.push(entry);
+    if (this.chat.length > 100) this.chat.splice(0, this.chat.length - 100);
+    this.cb.onChat && this.cb.onChat(entry);
+  }
+
+  // 发送聊天消息（房间内广播）
+  sendChat(text) {
+    if (this.client && this.client.isOpen() && this.state !== 'idle') {
+      this.client.send({ t: 'chat', text });
+      return true;
+    }
+    return false;
+  }
+
+  // 房主管理操作（踢人 / 封禁 / 移交 / 重开 / 公告）
+  sendHost(cmd, opts = {}) {
+    if (this.client && this.client.isOpen() && this.state !== 'idle') {
+      this.client.send({ t: 'host', cmd, target: opts.target, text: opts.text, reason: opts.reason });
+      return true;
+    }
+    return false;
+  }
+
+  _handleKicked(msg) {
+    const reason = (msg && msg.reason) || '被移出房间';
+    this._resetGame();
+    this.room = null;
+    this.you = null;
+    this.roster = [];
+    this.rosterMap = new Map();
+    if (this.client && this.client.isOpen()) this.state = 'browsing';
+    else this.state = 'idle';
+    this.cb.onKicked && this.cb.onKicked(reason);
+  }
+
+  _handleRestart(msg) {
+    if (msg && msg.room) this.room = msg.room;
+    if (Array.isArray(msg.roster)) {
+      this.roster = msg.roster;
+      this.rosterMap = buildRosterMap(this.roster);
+    }
+    this._resetGame();
+    this.state = 'lobby';
+    this.cb.onRestart && this.cb.onRestart({ room: this.room, roster: this.roster, you: this.you });
   }
 
   // 服务器反作弊封禁通知：{ reason, remaining, duration, rule }
@@ -235,6 +294,9 @@ export class NetSession {
     if (msg.map) this.mapDef = msg.map;
     this.roster = Array.isArray(msg.roster) ? msg.roster : [];
     this.rosterMap = buildRosterMap(this.roster);
+    if (Array.isArray(msg.chat)) {
+      this.chat = msg.chat.map((c) => ({ id: c.id, name: c.name, color: c.color, text: c.text, self: c.id === this.myId }));
+    }
     const state = msg.state || 'waiting';
     if (state === 'playing') {
       this._enterGame(this.mapDef, (msg.room && msg.room.mode) || msg.mode || 'ffa');

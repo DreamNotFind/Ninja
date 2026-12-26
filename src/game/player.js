@@ -182,6 +182,7 @@ export function updatePlayer(p, ctl, dt, world) {
     if (p.slowT === 0) p.slowAmt = 0;
   }
   const slowK = 1 - (p.slowT > 0 ? p.slowAmt || 0 : 0);
+  const labK = p.lab ? (p.lab.speed || 1) : 1; // 单人修改器移速倍率（联机 / 人机无 lab）
 
   // ---- 姿态：趴 > 蹲 > 站；起立/起身前先检测头顶空间，不够就继续趴/蹲 ----
   const room = ceilingRoom(p, world);
@@ -208,7 +209,7 @@ export function updatePlayer(p, ctl, dt, world) {
   else p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
 
   if (p.jumpBuffer > 0 && p.coyote > 0) {
-    p.vy = P.JUMP_V;
+    p.vy = P.JUMP_V * (p.lab ? (p.lab.jump || 1) : 1); // 单人修改器跳跃初速倍率
     p.onGround = false;
     p.coyote = 0;
     p.jumpBuffer = 0;
@@ -291,7 +292,7 @@ export function updatePlayer(p, ctl, dt, world) {
   // ---- 常规水平移动（没被喷气/翻滚接管时） ----
   const horizontalHandled = p.rollT > 0 || (canJet && (effProne || wish !== 0));
   if (!horizontalHandled) {
-    const maxSpeed = (effProne ? P.PRONE_SPEED : effCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED) * slowK;
+    const maxSpeed = (effProne ? P.PRONE_SPEED : effCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED) * slowK * labK;
     let rate;
     if (p.onGround) {
       if (wish !== 0) {

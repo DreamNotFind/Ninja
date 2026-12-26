@@ -9,6 +9,8 @@ export const ACTIONS = [
   { id: 'secondary', label: '副武器（按 2 切换）' },
   { id: 'swap', label: '切换主 / 副武器' },
   { id: 'picker', label: '选择武器（存活时开启，下次重生生效）' },
+  { id: 'chat', label: '聊天（按 T 打开聊天框）' },
+  { id: 'host', label: '房主面板（按 H 打开）' },
   { id: 'reload', label: '换弹' },
   { id: 'map', label: '地图（按住显示）' },
   { id: 'menu', label: '菜单' },
@@ -24,6 +26,8 @@ export const DEFAULT_BINDINGS = {
   secondary: ['Digit2', 'Numpad2'],
   swap: ['KeyQ'],
   picker: ['KeyB'],
+  chat: ['KeyT'],
+  host: ['KeyH'],
   reload: ['KeyR'],
   map: ['KeyM'],
   menu: ['Escape'],
@@ -101,7 +105,7 @@ export function saveBindings(b) {
 }
 
 // 叠在画面上的可点击 UI（菜单、阵亡选枪列表、左下角武器槽位按钮）：这些区域里的鼠标操作不算开火/喷气
-const UI_SELECTOR = '#menu, #death-picker, .weapon-slots, #mp, #home, #scoreboard, #editor, #banned';
+const UI_SELECTOR = '#menu, #death-picker, .weapon-slots, #mp, #home, #scoreboard, #editor, #banned, #chat, #host-panel, #lab, #lab-launch';
 
 function inUi(target) {
   return !!(target && target.closest && target.closest(UI_SELECTOR));

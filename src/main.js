@@ -15,6 +15,9 @@ import { createDeathPicker } from './ui/deathpicker.js';
 import { createEditor } from './ui/editor.js';
 import { createMultiplayerUI, createScoreboard } from './ui/multiplayer.js';
 import { createReadmeUI } from './ui/readme.js';
+import { installLabPanel } from './ui/labpanel.js';
+import { createChatUI } from './ui/chat.js';
+import { createHostPanel } from './ui/hostpanel.js';
 import { NetSession } from './net/session.js';
 import { VERSION, VERSION_LABEL } from './version.js';
 import * as mapstore from './ui/mapstore.js';
@@ -42,6 +45,14 @@ let netSession = null;
 let mpUI = null;
 const scoreboard = createScoreboard();
 const readmeUI = createReadmeUI();
+const chatUI = createChatUI({
+  send: (text) => netSession ? netSession.sendChat(text) : false,
+});
+const hostPanel = createHostPanel({
+  getSession: () => netSession,
+  send: (cmd, opts) => netSession ? netSession.sendHost(cmd, opts) : false,
+  toast,
+});
 
 // ---------- 轻提示 ----------
 const toastEl = document.getElementById('toast');
@@ -333,6 +344,18 @@ netSession = new NetSession({
     else toast(msg);
   },
   onBanned: (info) => handleBanned(info),
+  onChat: (msg) => chatUI.addMessage(msg),
+  onKicked: (reason) => {
+    toast(reason);
+    goHome();
+  },
+  onRestart: (data) => {
+    // 回到大厅：多人面板重新渲染（仍在同一房间）
+    if (mpUI) {
+      mpUI.openPanel();
+      mpUI.onLobby(data);
+    }
+  },
   onConnection: (ok) => {
     if (mpUI) mpUI.onConnection(ok);
   },
@@ -583,6 +606,8 @@ function exitNetMode() {
   netCamSnapped = false;
   netSlotClick = null;
   pickerOpen = false;
+  chatUI.closeBox();
+  hostPanel.close();
   scoreboard.hide();
   if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
   if (ui.hudTag) ui.hudTag.textContent = DEFAULT_HUD_TAG;
@@ -712,6 +737,9 @@ function enterNetGame() {
   input.clearKeys();
   scoreboard.hide();
   if (mpUI) mpUI.hideForGame();
+  // 清空并回填聊天历史（加入 / 开局时会话已持有 chat 列表）
+  if (document.getElementById('chat-log')) document.getElementById('chat-log').innerHTML = '';
+  if (netSession.chat) for (const c of netSession.chat) chatUI.addMessage(c);
   if (ui.pauseNote) ui.pauseNote.textContent = '联机对局不会暂停：打开菜单时角色停止行动';
   if (ui.hudTag) {
     const room = netSession.room;
@@ -785,6 +813,8 @@ window.__game = {
   net: netSession,
   scoreboard,
   readme: readmeUI,
+  chat: chatUI,
+  host: hostPanel,
   version: VERSION_LABEL,
   get mapOpen() { return mapOpen; },
   get pickerOpen() { return pickerOpen; },
@@ -823,10 +853,15 @@ window.__game = {
   },
 };
 
+// 单人训练修改器（F2）：面板挂到调试句柄上，只影响单机（联机 / 编辑器 / 菜单打开时不可用）
+installLabPanel(window.__game);
+
 // ---------- 联机对局固定步长更新 ----------
 function updateNetPlay(dt) {
   if (input.consumeAction('menu')) {
-    if (pickerOpen) pickerOpen = false;
+    if (hostPanel.isOpen()) hostPanel.close();
+    else if (chatUI.isOpen()) chatUI.closeBox();
+    else if (pickerOpen) pickerOpen = false;
     else menu.toggle();
   }
   const menuOpen = menu.open();
@@ -842,6 +877,8 @@ function updateNetPlay(dt) {
   const primaryPressed = input.consumeAction('primary');
   const secondaryPressed = input.consumeAction('secondary');
   const pickerPressed = input.consumeAction('picker');
+  const chatPressed = input.consumeAction('chat');
+  const hostPressed = input.consumeAction('host');
   let slotCmd = swapPressed ? 'swap' : primaryPressed ? 'primary' : secondaryPressed ? 'secondary' : null;
   if (netSlotClick) {
     slotCmd = netSlotClick;
@@ -854,11 +891,22 @@ function updateNetPlay(dt) {
   }
 
   const alive = local.alive;
-  if (!alive || menuOpen) pickerOpen = false;
+  // 聊天：按 T 打开/关闭；打开时角色停止行动（与选枪面板 / 菜单一致）
+  if (chatPressed && alive) chatUI.toggle();
+  const chatOpen = chatUI.isOpen();
+  // 房主面板：按 H 打开/关闭（仅房主可用，非房主也可打开看到说明但无法操作）
+  if (hostPressed && alive && !chatOpen) {
+    if (hostPanel.isOpen()) hostPanel.close();
+    else hostPanel.open();
+  }
+  const hostOpen = hostPanel.isOpen();
+  if (chatOpen) pickerOpen = false;
+  if (hostOpen) { pickerOpen = false; chatUI.closeBox(); }
+  if (!alive || menuOpen || chatOpen || hostOpen) pickerOpen = false;
   else if (pickerPressed) pickerOpen = !pickerOpen;
-  // 选枪面板打开时与阵亡 / 菜单一样发送中立输入：角色停下、不开火，但服务器时间照常推进
-  const canAct = alive && !menuOpen && !pickerOpen;
-  setMapOpen(!menuOpen && !pickerOpen && alive && input.actionDown('map'));
+  // 选枪面板 / 聊天框 / 房主面板打开时与阵亡 / 菜单一样发送中立输入：角色停下、不开火，但服务器时间照常推进
+  const canAct = alive && !menuOpen && !pickerOpen && !chatOpen && !hostOpen;
+  setMapOpen(!menuOpen && !pickerOpen && !chatOpen && !hostOpen && alive && input.actionDown('map'));
 
   let ctl;
   if (canAct) {
@@ -919,8 +967,8 @@ function updateNetPlay(dt) {
   // 表现层：远端玩家平滑、子弹外推、粒子 / 飘字 / 冲击波 / 尾焰
   netSession.stepVisual(dt);
 
-  // 阵亡 / 选枪面板打开时收起地图，让中央武器列表不被遮挡
-  if (!local.alive || pickerOpen) setMapOpen(false);
+  // 阵亡 / 选枪面板 / 聊天框打开时收起地图，让中央武器列表不被遮挡
+  if (!local.alive || pickerOpen || chatOpen) setMapOpen(false);
 
   // 首次进入 / 重生瞬间镜头直接回到角色位置
   if (local.alive) {
@@ -948,6 +996,8 @@ startLoop({
       input.consumeAction('secondary');
       input.consumeAction('swap');
       input.consumeAction('picker');
+      input.consumeAction('chat');
+      input.consumeAction('host');
       return;
     }
     if (mode === 'home') {
@@ -964,6 +1014,8 @@ startLoop({
       input.consumeAction('secondary');
       input.consumeAction('swap');
       input.consumeAction('picker');
+      input.consumeAction('chat');
+      input.consumeAction('host');
       return;
     }
 
@@ -990,6 +1042,8 @@ startLoop({
       input.consumeAction('secondary');
       input.consumeAction('swap');
       input.consumeAction('picker');
+      input.consumeAction('chat');
+      input.consumeAction('host');
       pickerOpen = false;
       setMapOpen(false);
       return;

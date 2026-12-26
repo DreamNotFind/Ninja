@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.1.0</title>
+  <title>Ninja Arena · v1.2.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
@@ -23,7 +23,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.1.0 · 更新日志</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.2.0 · 更新日志</button></p>
 
       <label class="home-name" for="home-name">
         <span class="home-name-label">玩家名称</span>
@@ -80,12 +80,14 @@
         <span><kbd>W</kbd> 跳 / 喷气上升</span>
         <span><kbd>1</kbd><kbd>2</kbd> / <kbd>Q</kbd> 主 / 副武器</span>
         <span><kbd>B</kbd> 选武器</span>
+        <span><kbd>F2</kbd> 修改器</span>
         <span><kbd>左键</kbd> 射击</span>
         <span><kbd>右键</kbd> 喷气</span>
         <span><kbd>C</kbd> 蹲</span>
         <span><kbd>X</kbd> 趴</span>
         <span>按住 <kbd>M</kbd> 地图</span>
         <span>按住 <kbd>Tab</kbd> 联机计分板</span>
+        <span><kbd>T</kbd> 聊天</span>
         <span><kbd>Esc</kbd> 菜单</span>
       </footer>
     </main>
@@ -311,12 +313,45 @@
     </div>
   </div>
 
+  <!-- 单人训练修改器：F2 打开，调整增益开关 / 倍率滑杆 / 主副武器与预设 -->
+  <div id="lab-launch" title="单人修改器（F2）"><kbd>F2</kbd> 修改器<span id="lab-on"></span></div>
+  <dialog id="lab" aria-labelledby="lab-title">
+    <article>
+      <header>
+        <div class="lab-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h12m6 0h6M4 23h6m6 0h12M4 16h3m6 0h15"/><circle cx="19" cy="9" r="3"/><circle cx="10" cy="16" r="3"/><circle cx="13" cy="23" r="3"/></svg>
+        </div>
+        <div>
+          <div class="lab-kicker">NINJA ARENA　/　<span id="lab-phase">单人练习</span></div>
+          <h2 id="lab-title">单人修改器</h2>
+        </div>
+        <span id="lab-count"></span>
+        <button id="lab-close" aria-label="关闭" title="关闭 (F2 / Esc)">×</button>
+      </header>
+      <div class="lab-body">
+        <div id="lab-presets" class="lab-presets"></div>
+        <div id="lab-switches" class="lab-switches"></div>
+        <section id="lab-tune" class="lab-tune"></section>
+        <div class="lab-guns">
+          <label>主武器<select id="lab-main"></select></label>
+          <label>副武器<select id="lab-side"></select></label>
+        </div>
+      </div>
+      <footer>
+        <button id="lab-reset" title="保留武器选择，关闭开关并恢复所有倍率">重置参数</button>
+        <span id="lab-note">自动保存 · F2 收起</span>
+        <button id="lab-play" autofocus>开始单人游戏</button>
+      </footer>
+    </article>
+  </dialog>
+
+
   <div id="hud">
     <div class="hud-top">
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.1.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.2.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
@@ -368,6 +403,31 @@
           </div>
         </div>
       </section>
+    </div>
+  </div>
+
+  <!-- 联机聊天：局内按 T 打开输入框，回车发送；历史消息气泡显示 -->
+  <div id="chat" hidden>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <form id="chat-form" class="chat-form" autocomplete="off">
+      <input id="chat-input" type="text" maxlength="140" placeholder="输入消息，回车发送（Esc 关闭）" spellcheck="false" />
+    </form>
+  </div>
+
+  <!-- 房主面板：局内按 H 打开（仅房主） -->
+  <div id="host-panel" hidden>
+    <div class="host-card" role="dialog" aria-modal="true" aria-label="房主面板">
+      <header class="host-head">
+        <div class="host-title"><span class="dot" aria-hidden="true"></span><b>房主面板</b></div>
+        <button type="button" id="host-close" class="mp-close" aria-label="关闭">×</button>
+      </header>
+      <p id="host-note" class="host-note"></p>
+      <div id="host-list" class="host-list"></div>
+      <button type="button" id="host-restart" class="host-restart">重开对局（回大厅）</button>
+      <form id="host-announce-form" class="host-announce" autocomplete="off">
+        <input id="host-announce" type="text" maxlength="140" placeholder="发布公告…" spellcheck="false" />
+        <button type="submit">发布</button>
+      </form>
     </div>
   </div>
 

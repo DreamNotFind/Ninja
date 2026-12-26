@@ -2358,3 +2358,122 @@ body.in-home #scoreboard, body.in-editor #scoreboard, body.menu-open #scoreboard
   .readme-head { padding: 12px 14px; }
 }
 
+
+/* ===================== 单人训练修改器（F2） ===================== */
+#lab-launch, #lab button, #lab select { font: inherit; cursor: pointer; color: inherit; background: none; border: 0; }
+#lab-launch {
+  position: fixed; top: 25px; left: 50%; transform: translateX(-50%);
+  background: rgba(10, 18, 43, 0.87); color: #a1f6ea; border: 1px solid rgba(104, 242, 216, 0.41);
+  padding: 7px 13px; border-radius: 10px; font-size: 14px; font-weight: 700; z-index: 4; white-space: nowrap;
+}
+#lab-launch kbd { font: 700 12px Consolas, monospace; background: rgba(146, 248, 228, 0.15); color: #a1f6ea; margin-right: 4px; padding: 2px 5px; border-radius: 4px; }
+#lab-launch:hover { background: #194555; }
+body:is(.in-home, .in-editor, .menu-open, .map-open) #lab-launch,
+body:has(#lab[open]) #lab-launch { display: none; }
+@media (max-width: 1030px) { #lab-launch { top: 83px; left: 26px; transform: none; } }
+
+#lab {
+  --mint: #68efda; width: min(614px, 96vw); max-width: none; max-height: 96dvh; overflow: auto;
+  scrollbar-width: thin; scrollbar-color: #355362 #0a1125; margin: auto;
+  background: linear-gradient(135deg, #142544, #0b1127 47%, #101832);
+  border: 1px solid rgba(88, 112, 151, 0.58); border-radius: 22px;
+  box-shadow: 0 30px 105px rgba(0, 0, 0, 0.67); color: #eef3ff; font-size: 14px; color-scheme: dark;
+}
+#lab::backdrop { background: rgba(3, 6, 26, 0.75); backdrop-filter: blur(6px); }
+#lab :focus-visible, #lab-launch:focus-visible { outline: 2px solid #ffce94; outline-offset: 2px; }
+#lab header, #lab footer, #lab .lab-guns, #lab #lab-presets { display: flex; align-items: center; gap: 12px; }
+#lab header { padding: 20px 24px 17px; border-bottom: 1px solid rgba(205, 237, 255, 0.09); }
+#lab .lab-logo { width: 46px; height: 46px; padding: 9px; border-radius: 13px; background: rgba(103, 239, 218, 0.09); color: var(--mint); border: 1px solid rgba(103, 239, 218, 0.27); }
+.lab-kicker { color: var(--mint); letter-spacing: 1.6px; font-weight: 700; font-size: 10px; }
+#lab h2 { font-size: 23px; letter-spacing: 2px; line-height: 1.35; margin-top: 2px; }
+#lab-count { margin-left: auto; color: #ffd194; font-size: 12px; white-space: nowrap; }
+#lab #lab-close { font: 24px/30px Arial; width: 32px; color: #b9c7e1; border-radius: 8px; }
+#lab #lab-close:hover { color: #fff; background: rgba(255, 255, 255, 0.09); }
+#lab .lab-body { padding: 15px 24px 18px; }
+#lab-presets button, #lab #lab-reset { font-size: 13px; padding: 8px 11px; background: rgba(146, 173, 255, 0.05); border: 1px solid rgba(152, 180, 255, 0.2); border-radius: 8px; color: #cfddfb; }
+#lab-presets button { flex: 1; }
+#lab-presets [aria-pressed="true"] { color: #ffd194; background: rgba(255, 205, 135, 0.08); border-color: rgba(255, 206, 147, 0.42); }
+#lab-switches, #lab-tune { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; margin-top: 14px; }
+#lab-switches button { display: flex; align-items: center; justify-content: space-between; text-align: left; background: rgba(101, 126, 205, 0.055); border: 1px solid rgba(177, 199, 254, 0.13); border-radius: 11px; padding: 10px 13px; }
+#lab-switches small { display: block; color: #a7b8d6; font-size: 12px; line-height: 1.45; margin-top: 2px; }
+#lab-switches i { display: block; border-radius: 30px; width: 33px; height: 18px; background: #465673; flex: none; padding: 3px; }
+#lab-switches i:before { content: ""; display: block; background: #cfdbec; width: 12px; height: 12px; border-radius: 50%; transition: transform 0.15s; }
+#lab-switches [aria-checked="true"] { border-color: rgba(100, 240, 211, 0.38); background: rgba(95, 251, 210, 0.05); color: var(--mint); }
+#lab-switches [aria-checked="true"] i { background: var(--mint); }
+#lab-switches [aria-checked="true"] i:before { transform: translateX(15px); background: #0a2a38; }
+#lab #lab-switches button:hover, #lab #lab-presets button:hover, #lab #lab-reset:hover, #lab select:hover { border-color: var(--mint); }
+#lab-tune { gap: 9px 24px; background: rgba(5, 11, 30, 0.48); padding: 13px 15px 10px; border-radius: 12px; }
+#lab-tune label { font-size: 13px; color: #d5e0fa; }
+#lab-tune output { float: right; color: var(--mint); font: bold 15px Consolas, monospace; }
+#lab-tune input { display: block; appearance: none; width: 100%; height: 19px; background: transparent; cursor: pointer; margin-top: 4px; }
+#lab-tune input::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, #55d6c1 var(--pct, 0%), #364564 var(--pct, 0%)); border-radius: 5px; }
+#lab-tune input::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; margin-top: -4.5px; border-radius: 50%; background: #99fff2; box-shadow: 0 0 0 3px rgba(116, 255, 233, 0.11); }
+.lab-guns { margin-top: 15px; }
+.lab-guns label { flex: 1; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b6c7e8; }
+#lab select { min-width: 0; flex: 1; color: #eef3ff; border: 1px solid rgba(179, 203, 255, 0.2); border-radius: 8px; background: #141f3c; padding: 8px; }
+#lab footer { border-top: 1px solid rgba(205, 237, 255, 0.09); padding: 15px 24px; background: #080e20; }
+#lab-note { font-size: 12px; color: #9cb1cd; }
+#lab #lab-play { margin-left: auto; border-radius: 9px; background: var(--mint); color: #062531; font-weight: 750; letter-spacing: 1px; padding: 11px 26px; }
+#lab #lab-play:hover { background: #bafff3; }
+@media (max-height: 700px) {
+  #lab header, #lab footer { padding-block: 10px; }
+  #lab .lab-body { padding-block: 10px; }
+  #lab-switches button { padding-block: 6px; }
+}
+@media (max-width: 530px) {
+  #lab-note, #lab .lab-logo { display: none; }
+  #lab .lab-body, #lab header, #lab footer { padding-inline: 12px; }
+  #lab-switches small { font-size: 10px; }
+  #lab .lab-guns label { display: grid; }
+  #lab-switches button { padding: 8px; }
+  #lab-presets button { padding: 7px 2px; }
+}
+
+/* ===================== 联机聊天 ===================== */
+#chat { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, 92vw); z-index: 46; pointer-events: none; }
+#chat[hidden] { display: none; }
+.chat-log {
+  display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto;
+  padding: 8px 12px; border-radius: 10px; background: rgba(5, 9, 24, 0.55); backdrop-filter: blur(4px);
+  transition: opacity 0.5s; pointer-events: auto; scrollbar-width: thin; scrollbar-color: rgba(120, 160, 255, 0.4) transparent;
+}
+.chat-log.idle { opacity: 0.35; }
+.chat-msg { display: flex; align-items: baseline; gap: 7px; font-size: 13px; line-height: 1.4; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+.chat-msg.self .chat-text { color: #a1f6ea; }
+.chat-name { flex: none; font-weight: 700; letter-spacing: 0.3px; }
+.chat-text { color: rgba(235, 240, 255, 0.92); word-break: break-word; }
+.chat-form { display: flex; margin-top: 6px; pointer-events: auto; }
+#chat-input {
+  flex: 1; border: 1px solid rgba(120, 160, 255, 0.35); border-radius: 9px; background: rgba(10, 18, 43, 0.9);
+  color: #eef3ff; padding: 9px 12px; font-size: 14px; outline: none; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+}
+#chat-input:focus { border-color: #68efda; }
+#chat-input::placeholder { color: rgba(160, 178, 214, 0.55); }
+
+/* ===================== 房主面板 ===================== */
+#host-panel { position: fixed; inset: 0; z-index: 48; display: flex; align-items: center; justify-content: center; background: rgba(4, 7, 18, 0.6); backdrop-filter: blur(6px); }
+#host-panel[hidden] { display: none; }
+.host-card {
+  width: min(440px, 94vw); max-height: 88vh; overflow: auto; border-radius: 16px;
+  background: linear-gradient(135deg, #142544, #0b1127 50%, #101832); border: 1px solid rgba(88, 112, 151, 0.5);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6); color: #eef3ff; padding: 16px 18px; scrollbar-width: thin;
+}
+.host-head { display: flex; align-items: center; justify-content: space-between; }
+.host-title { display: flex; align-items: center; gap: 9px; font-size: 17px; letter-spacing: 1px; }
+.host-title .dot { width: 9px; height: 9px; border-radius: 50%; background: #ffd166; box-shadow: 0 0 10px #ffd16688; }
+.host-note { color: rgba(167, 184, 214, 0.85); font-size: 12px; margin: 8px 0 12px; }
+.host-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
+.host-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(101, 126, 205, 0.06); border: 1px solid rgba(177, 199, 254, 0.12); border-radius: 10px; padding: 8px 12px; }
+.host-name { font-size: 14px; font-weight: 600; }
+.host-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.host-btn { font-size: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid rgba(152, 180, 255, 0.25); background: rgba(146, 173, 255, 0.08); color: #cfddfb; cursor: pointer; }
+.host-btn:hover { border-color: #68efda; }
+.host-btn.warn { color: #ffd194; border-color: rgba(255, 206, 147, 0.4); }
+.host-btn.danger { color: #ff8595; border-color: rgba(255, 133, 149, 0.4); }
+.host-restart { width: 100%; font-size: 13px; padding: 9px; border-radius: 9px; border: 1px solid rgba(255, 206, 147, 0.4); background: rgba(255, 205, 135, 0.1); color: #ffd194; cursor: pointer; margin-bottom: 10px; }
+.host-restart:disabled { opacity: 0.4; cursor: default; }
+.host-announce { display: flex; gap: 8px; }
+.host-announce input { flex: 1; border: 1px solid rgba(120, 160, 255, 0.35); border-radius: 8px; background: rgba(10, 18, 43, 0.9); color: #eef3ff; padding: 8px 11px; font-size: 13px; outline: none; }
+.host-announce input:focus { border-color: #68efda; }
+.host-announce button { font-size: 13px; padding: 8px 14px; border-radius: 8px; border: 0; background: #68efda; color: #062531; font-weight: 700; cursor: pointer; }
+.host-announce button:hover { background: #bafff3; }

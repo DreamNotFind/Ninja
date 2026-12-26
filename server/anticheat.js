@@ -20,6 +20,7 @@ export const CHEAT_RULES = {
   badSelect: '非法武器选择请求',
   roomFlood: '房间操作过于频繁',
   unauthorized: '越权操作',
+  hostBan: '被房主封禁',
 };
 
 // 去掉 IPv4 映射前缀，让同一地址在封禁表里保持一致
