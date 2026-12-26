@@ -1,17 +1,20 @@
-// 入口：主页 → 单人游戏 / 地图编辑器 / 设置；进入对局后装配输入、世界、对局、镜头、渲染并驱动固定步长主循环
+// 入口：主页（名称 / 单人 / 多人 / 地图编辑器 / 设置）→ 对局（单人人机 / 联机房间）→ 渲染与固定步长主循环
 import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
 import { createMatch, updateMatch, selectWeapon, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
 import { WEAPONS, getWeapon, weaponIndex, DEFAULT_PRIMARY, DEFAULT_SECONDARY } from './game/weapons.js';
-import { PHYS } from './game/player.js';
+import { PHYS, getShoulderPoint } from './game/player.js';
 import { normalizeMapDef } from './game/mapdef.js';
+import { modeName } from './game/themes.js';
 import { Renderer } from './render/renderer.js';
 import { drawGunIcon } from './render/gun.js';
 import { createMenu } from './ui/menu.js';
 import { createDeathPicker } from './ui/deathpicker.js';
 import { createEditor } from './ui/editor.js';
+import { createMultiplayerUI, createScoreboard } from './ui/multiplayer.js';
+import { NetSession } from './net/session.js';
 import * as mapstore from './ui/mapstore.js';
 
 const canvas = document.getElementById('game');
@@ -27,8 +30,14 @@ let local = null;
 let camera = null;
 let mapOpen = false;
 let wasAlive = true;
-let simTime = 0; // 对局内时间（菜单暂停时不走，用于动画）
+let simTime = 0; // 单机对局内时间（菜单暂停时不走，用于动画）
 let mode = 'home'; // 'home' 主页 | 'play' 对局 | 'editor' 地图编辑器
+let netMode = false; // 当前对局是否为联机房间
+let netCamSnapped = false;
+let netSlotClick = null;
+let netSession = null;
+let mpUI = null;
+const scoreboard = createScoreboard();
 
 // ---------- 轻提示 ----------
 const toastEl = document.getElementById('toast');
@@ -45,6 +54,7 @@ function toast(msg) {
 const SETTINGS_KEY = 'ninja.settings.v1';
 const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal' };
 const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master'];
+const DEFAULT_HUD_TAG = '原型 v1.0 · 单人 / 联机房间';
 
 function clampNum(v, lo, hi, fallback) {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -84,14 +94,80 @@ function applySettings() {
     camera.followRate = settings.followRate;
   }
   if (match) {
-    match.autoReload = settings.autoReload;
+    match.autoReload = netMode ? true : settings.autoReload;
     match.botSkill = settings.botSkill;
   }
   vignetteEl.style.display = settings.vignette ? '' : 'none';
 }
 
+// ---------- 玩家名称（主页输入，本地持久化；用于联机昵称与单机主角名字） ----------
+const NAME_KEY = 'ninja.name.v1';
+const DEFAULT_NAME = '无名忍者';
+
+function cleanPlayerName(v) {
+  const s = String(v || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  return Array.from(s).slice(0, 12).join('');
+}
+
+function loadPlayerName() {
+  try {
+    const v = cleanPlayerName(localStorage.getItem(NAME_KEY) || '');
+    if (v) return v;
+  } catch {
+    /* 忽略 */
+  }
+  return DEFAULT_NAME;
+}
+
+function savePlayerName(v) {
+  const s = cleanPlayerName(v);
+  try {
+    if (s) localStorage.setItem(NAME_KEY, s);
+    else localStorage.removeItem(NAME_KEY);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+const home = {
+  el: document.getElementById('home'),
+  play: document.getElementById('home-play'),
+  multi: document.getElementById('home-multi'),
+  editor: document.getElementById('home-editor'),
+  settings: document.getElementById('home-settings'),
+  name: document.getElementById('home-name'),
+  mapName: document.getElementById('home-map-name'),
+  mapChange: document.getElementById('home-map-change'),
+};
+
+function getPlayerName() {
+  return cleanPlayerName(home.name && home.name.value) || DEFAULT_NAME;
+}
+
+if (home.name) {
+  home.name.value = loadPlayerName();
+  home.name.addEventListener('input', () => {
+    let v = home.name.value.replace(/[\r\n]/g, '');
+    if (Array.from(v).length > 12) v = Array.from(v).slice(0, 12).join('');
+    if (v !== home.name.value) home.name.value = v;
+    savePlayerName(v);
+  });
+  home.name.addEventListener('blur', () => {
+    if (!cleanPlayerName(home.name.value)) {
+      home.name.value = DEFAULT_NAME;
+      savePlayerName(DEFAULT_NAME);
+    } else {
+      home.name.value = cleanPlayerName(home.name.value);
+      savePlayerName(home.name.value);
+    }
+  });
+  home.name.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') home.name.blur();
+  });
+}
+
 // ---------- 上次使用的武器（本地持久化） ----------
-// 记录上次对局的主 / 副武器与当前槽位；下次进入游戏（含刷新页面、换地图）自动沿用
+// 记录上次对局的主 / 副武器与当前槽位；下次进入游戏（含刷新页面、换地图、联机加入）自动沿用
 const LOADOUT_KEY = 'ninja.loadout.v1';
 
 function loadSavedLoadout() {
@@ -124,7 +200,12 @@ function saveLoadout() {
   }
 }
 
-// ---------- ESC 菜单（对局中暂停；主页的「设置」也复用它） ----------
+function getLoadoutForNet() {
+  const s = loadSavedLoadout();
+  return { primary: s.primary, secondary: s.secondary, slot: s.slot };
+}
+
+// ---------- ESC 菜单（单机打开时暂停；主页的「设置」也复用它） ----------
 const menu = createMenu({
   input,
   settings,
@@ -143,11 +224,16 @@ const menu = createMenu({
   onHome: () => goHome(),
 });
 
-// 阵亡后屏幕中央的武器列表：点击卡片换枪（只有阵亡时 selectWeapon 才生效）
+// 阵亡后屏幕中央的武器列表：点击卡片换枪（只有阵亡时生效；联机时请求服务器裁决）
 const deathPicker = createDeathPicker({
   palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
   onPick: (index) => {
-    if (match && local && selectWeapon(match, local, index)) saveLoadout();
+    if (!match || !local) return;
+    if (netMode) {
+      if (netSession) netSession.selectWeapon(index);
+      return;
+    }
+    if (selectWeapon(match, local, index)) saveLoadout();
   },
 });
 
@@ -156,6 +242,36 @@ const editor = createEditor({
   onUse: (def) => startGame(def),
   onHome: () => goHome(),
   toast,
+});
+
+// ---------- 联机会话 + 多人游戏面板 ----------
+netSession = new NetSession({
+  onRooms: (rooms) => {
+    if (mpUI) mpUI.onRooms(rooms);
+  },
+  onLobby: (data) => {
+    if (mpUI) mpUI.onLobby(data);
+  },
+  onGameStart: () => enterNetGame(),
+  onDisconnect: (msg) => handleNetDisconnect(msg),
+  onError: (msg) => {
+    if (mpUI) mpUI.onError(msg);
+    else toast(msg);
+  },
+  onConnection: (ok) => {
+    if (mpUI) mpUI.onConnection(ok);
+  },
+  onRoster: () => {},
+  onSnapshot: () => {},
+  onPing: () => {},
+});
+
+mpUI = createMultiplayerUI({
+  session: netSession,
+  mapstore,
+  toast,
+  getPlayerName,
+  getLoadout: getLoadoutForNet,
 });
 
 // ---------- HUD ----------
@@ -172,6 +288,8 @@ const ui = {
   kills: document.getElementById('kills'),
   deaths: document.getElementById('deaths'),
   flash: document.getElementById('damage-flash'),
+  hudTag: document.getElementById('hud-tag'),
+  pauseNote: document.getElementById('menu-pause-note'),
 };
 
 // HUD 左下角主 / 副武器槽位（点击可直接切换，触摸屏也能用）
@@ -189,18 +307,13 @@ for (const btn of document.querySelectorAll('#weapon-slots .ws')) {
 }
 for (const [slot, s] of Object.entries(slotEls)) {
   s.btn.addEventListener('click', () => {
-    if (mode === 'play' && match && local && local.alive) switchSlot(match, local, slot);
+    if (mode === 'play' && match && local && local.alive) {
+      if (netMode) netSlotClick = slot;
+      else switchSlot(match, local, slot);
+    }
     s.btn.blur();
   });
 }
-const home = {
-  el: document.getElementById('home'),
-  play: document.getElementById('home-play'),
-  editor: document.getElementById('home-editor'),
-  settings: document.getElementById('home-settings'),
-  mapName: document.getElementById('home-map-name'),
-  mapChange: document.getElementById('home-map-change'),
-};
 const gunCtx = ui.gunPreview.getContext('2d');
 let previewWeapon = -1;
 let previewReload = null; // 上次绘制的换弹进度（null = 未在换弹）
@@ -209,7 +322,9 @@ let shownDeaths = -1;
 
 // HUD 左下角大武器贴图：换枪或换弹进度变化时重绘（换弹时同步播放换弹动画）
 function drawWeaponPreview() {
+  if (!local || !local.slots) return;
   const w = WEAPONS[local.weapon];
+  if (!w) return;
   const reloading = local.alive && local.reloadT > 0 && w.reload > 0;
   const rk = reloading ? Math.min(1, Math.max(0, 1 - local.reloadT / w.reload)) : null;
   if (previewWeapon === local.weapon && previewReload === rk) return;
@@ -253,6 +368,7 @@ function syncSlots() {
 }
 
 function syncHud() {
+  if (!local || !local.slots) return;
   const hp = Math.max(0, Math.round(local.hp));
   ui.hpFill.style.width = `${(hp / local.maxHp) * 100}%`;
   ui.hpFill.classList.toggle('low', hp <= 30);
@@ -268,7 +384,7 @@ function syncHud() {
   ui.energyNum.textContent = String(Math.round(energy));
 
   // 当前武器 + 弹药
-  const w = WEAPONS[local.weapon];
+  const w = WEAPONS[local.weapon] || WEAPONS[0];
   drawWeaponPreview();
   ui.weaponName.textContent = w.name;
   ui.ammoCur.textContent = String(local.ammo);
@@ -303,7 +419,43 @@ function syncHud() {
 
   // 受伤红屏
   ui.flash.style.opacity = local.alive ? String(Math.min(0.9, (local.hitFlash / HIT_FLASH_TIME) * 0.9)) : '0';
+
+  // 联机计分板（按住 Tab 时可见，内部节流刷新）
+  if (netMode) updateScoreboard();
 }
+
+function updateScoreboard(force = false) {
+  if (!netMode || !match || !netSession || !netSession.room) return;
+  scoreboard.update(
+    {
+      room: netSession.room,
+      mode: match.mode,
+      roster: netSession.roster,
+      players: match.players,
+      pings: netSession.pings,
+      localId: netSession.myId,
+      selfPing: netSession.selfPing,
+    },
+    force,
+  );
+}
+
+// Tab 计分板：联机对局中按住显示、松开收起
+function isTypingTarget(t) {
+  if (!t) return false;
+  const tag = t.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!t.isContentEditable;
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Tab' || mode !== 'play' || !netMode || menu.open() || isTypingTarget(e.target)) return;
+  e.preventDefault();
+  updateScoreboard(true);
+  scoreboard.show();
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Tab') scoreboard.hide();
+});
+window.addEventListener('blur', () => scoreboard.hide());
 
 // 重新触发右上角战绩数字的弹跳动画
 function popScore(el) {
@@ -351,15 +503,66 @@ function syncHome() {
   if (home.mapName) home.mapName.textContent = mapstore.getCurrentName();
 }
 
+function exitNetMode() {
+  netMode = false;
+  netCamSnapped = false;
+  netSlotClick = null;
+  scoreboard.hide();
+  if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
+  if (ui.hudTag) ui.hudTag.textContent = DEFAULT_HUD_TAG;
+}
+
 function goHome() {
+  if (netMode) {
+    netSession.leaveGame();
+    exitNetMode();
+  }
   if (menu.open()) menu.hide();
   if (editor.isOpen()) editor.close();
+  if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   mode = 'home';
   setMapOpen(false);
-  document.body.classList.remove('in-editor');
+  document.body.classList.remove('in-editor', 'menu-open');
   document.body.classList.add('in-home');
   input.clearKeys();
+  scoreboard.hide();
+  local = null;
+  match = null;
+  world = null;
+  camera = null;
   syncHome();
+  if (ui.hudTag) ui.hudTag.textContent = DEFAULT_HUD_TAG;
+}
+
+function handleNetDisconnect(msg) {
+  toast(msg);
+  exitNetMode();
+  if (menu.open()) menu.hide();
+  if (editor.isOpen()) editor.close();
+  if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+  mode = 'home';
+  setMapOpen(false);
+  document.body.classList.remove('in-editor', 'menu-open');
+  document.body.classList.add('in-home');
+  input.clearKeys();
+  scoreboard.hide();
+  local = null;
+  match = null;
+  world = null;
+  camera = null;
+  syncHome();
+  if (ui.hudTag) ui.hudTag.textContent = DEFAULT_HUD_TAG;
+}
+
+function resetHudCaches() {
+  previewWeapon = -1;
+  previewReload = null;
+  for (const s of Object.values(slotEls)) {
+    s.shownWeapon = -1;
+    s.btn.classList.remove('active', 'empty');
+  }
+  shownKills = -1;
+  shownDeaths = -1;
 }
 
 function createSession(def) {
@@ -370,6 +573,7 @@ function createSession(def) {
     primaryId: saved.primary,
     secondaryId: saved.secondary,
     slot: saved.slot,
+    playerName: getPlayerName(),
   });
   local = match.local;
   camera = new Camera(world.w, world.h);
@@ -377,32 +581,66 @@ function createSession(def) {
   camera.followRate = settings.followRate;
   match.autoReload = settings.autoReload;
   wasAlive = local.alive;
-  previewWeapon = -1;
-  previewReload = null;
-  for (const s of Object.values(slotEls)) {
-    s.shownWeapon = -1;
-    s.btn.classList.remove('active', 'empty');
-  }
-  shownKills = -1;
-  shownDeaths = -1;
+  resetHudCaches();
   simTime = 0;
 }
 
 function startGame(def) {
+  if (netMode || (netSession && netSession.state === 'playing')) {
+    netSession.leaveGame();
+    exitNetMode();
+  }
   if (menu.open()) menu.hide();
   if (editor.isOpen()) editor.close();
+  if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   const safe = normalizeMapDef(def || mapstore.getCurrentDef());
   createSession(safe);
   mode = 'play';
   setMapOpen(false);
-  document.body.classList.remove('in-home', 'in-editor');
+  document.body.classList.remove('in-home', 'in-editor', 'menu-open');
   input.clearKeys();
   camera.snap(local);
+  scoreboard.hide();
+  if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
+  if (ui.hudTag) ui.hudTag.textContent = `单人训练 · ${world.name}`;
   applySettings();
+}
+
+// 联机会话已进入对局（房主开始 / 中途加入）：接管当前 world / match / camera，进入与单机相同的对局界面
+function enterNetGame() {
+  if (menu.open()) menu.hide();
+  if (editor.isOpen()) editor.close();
+  if (!netSession || !netSession.world || !netSession.match) return;
+  world = netSession.world;
+  match = netSession.match;
+  local = netSession.local;
+  camera = new Camera(world.w, world.h);
+  camera.lookFactor = settings.lookFactor;
+  camera.followRate = settings.followRate;
+  exitNetMode(); // 先清掉旧状态（分数缓存 / 面板等），再设置联机标记
+  netMode = true;
+  netCamSnapped = false;
+  netSlotClick = null;
+  match.autoReload = true;
+  wasAlive = true;
+  resetHudCaches();
+  simTime = 0;
+  mode = 'play';
+  setMapOpen(false);
+  document.body.classList.remove('in-home', 'in-editor', 'menu-open');
+  input.clearKeys();
+  scoreboard.hide();
+  if (mpUI) mpUI.hideForGame();
+  if (ui.pauseNote) ui.pauseNote.textContent = '联机对局不会暂停：打开菜单时角色停止行动';
+  if (ui.hudTag) {
+    const room = netSession.room;
+    ui.hudTag.textContent = `${modeName(match.mode)} · ${world.name}${room ? ` · 房间 #${room.id}` : ''}`;
+  }
 }
 
 function openEditor() {
   if (menu.open()) menu.hide();
+  if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   if (mode === 'home') document.body.classList.remove('in-home');
   mode = 'editor';
   setMapOpen(false);
@@ -412,6 +650,10 @@ function openEditor() {
 
 home.play.addEventListener('click', () => {
   startGame(mapstore.getCurrentDef());
+});
+home.multi.addEventListener('click', () => {
+  if (menu.open()) menu.hide();
+  mpUI.openPanel();
 });
 home.editor.addEventListener('click', () => openEditor());
 home.settings.addEventListener('click', () => menu.show('settings'));
@@ -429,6 +671,8 @@ window.__game = {
   get local() { return local; },
   get camera() { return camera; },
   get mode() { return mode; },
+  get netMode() { return netMode; },
+  get mpUI() { return mpUI; },
   view,
   input,
   menu,
@@ -442,19 +686,34 @@ window.__game = {
   startGame,
   goHome,
   openEditor,
+  net: netSession,
+  scoreboard,
   get mapOpen() { return mapOpen; },
+  getPlayerName,
   loadout: {
     switchSlot: (slot) => {
+      if (netMode) {
+        netSlotClick = slot;
+        return true;
+      }
       const ok = match && local ? switchSlot(match, local, slot) : false;
       if (ok) saveLoadout();
       return ok;
     },
     swap: () => {
+      if (netMode) {
+        netSlotClick = 'swap';
+        return true;
+      }
       const ok = match && local ? swapSlot(match, local) : false;
       if (ok) saveLoadout();
       return ok;
     },
     select: (i) => {
+      if (netMode) {
+        if (netSession) netSession.selectWeapon(i);
+        return true;
+      }
       const ok = match && local ? selectWeapon(match, local, i) : false;
       if (ok) saveLoadout();
       return ok;
@@ -462,6 +721,110 @@ window.__game = {
     saved: () => loadSavedLoadout(),
   },
 };
+
+// ---------- 联机对局固定步长更新 ----------
+function updateNetPlay(dt) {
+  if (input.consumeAction('menu')) menu.toggle();
+  const menuOpen = menu.open();
+
+  // 快照首次到达 / 本地玩家被重建 / 中途加入：跟随会话的本地玩家引用
+  if (netSession.local !== local) local = netSession.local;
+
+  // 读取并消费边沿输入（菜单打开 / 阵亡时也消费掉，避免关闭菜单或重生后补触发）
+  const jumpPressed = input.consumeJump();
+  const clicked = input.consumeClick();
+  const reloadPressed = input.consumeAction('reload');
+  const swapPressed = input.consumeAction('swap');
+  const primaryPressed = input.consumeAction('primary');
+  const secondaryPressed = input.consumeAction('secondary');
+  let slotCmd = swapPressed ? 'swap' : primaryPressed ? 'primary' : secondaryPressed ? 'secondary' : null;
+  if (netSlotClick) {
+    slotCmd = netSlotClick;
+    netSlotClick = null;
+  }
+
+  if (!local) {
+    if (netSession.match) netSession.stepVisual(dt);
+    return;
+  }
+
+  const alive = local.alive;
+  const canAct = alive && !menuOpen;
+  setMapOpen(!menuOpen && alive && input.actionDown('map'));
+
+  let ctl;
+  if (canAct) {
+    // 瞄准：从当前（预测）肩部指向鼠标世界坐标，发送角度给服务器裁决
+    const mouseWorld = camera.screenToWorld(input.mouseX, input.mouseY, view);
+    const sh = getShoulderPoint(local);
+    const aimAngle = Math.atan2(mouseWorld.y - sh.y, mouseWorld.x - sh.x);
+    ctl = {
+      left: input.left,
+      right: input.right,
+      jumpHeld: input.jumpHeld,
+      jumpPressed,
+      crouch: input.crouch,
+      prone: input.prone,
+      jet: input.mouseRight,
+      trigger: input.mouseDown,
+      triggerPressed: clicked,
+      reloadPressed,
+      slot: slotCmd,
+      aimAngle,
+    };
+  } else {
+    // 菜单打开 / 阵亡：持续发送中立输入，让服务器把角色停下（不移动、不开火）
+    ctl = {
+      left: false,
+      right: false,
+      jumpHeld: false,
+      jumpPressed: false,
+      crouch: false,
+      prone: false,
+      jet: false,
+      trigger: false,
+      triggerPressed: false,
+      reloadPressed: false,
+      slot: null,
+      aimAngle: local.aim,
+    };
+  }
+
+  // 发送输入 + 本地移动预测（服务器快照到达后回滚重放）
+  netSession.stepLocal(ctl, dt);
+
+  // 服务器广播事件：镜头震动与武器存档（画面粒子 / 命中标记已在会话里处理）
+  const evs = match.events;
+  if (evs && evs.length) {
+    for (const ev of evs) {
+      if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
+      if (ev.type === 'damage') {
+        if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
+        if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
+      } else if (ev.type === 'kill' && ev.killer === local.id) {
+        camera.addShake(0.62);
+      }
+    }
+    evs.length = 0;
+  }
+
+  // 表现层：远端玩家平滑、子弹外推、粒子 / 飘字 / 冲击波 / 尾焰
+  netSession.stepVisual(dt);
+
+  // 阵亡时收起地图，让中央武器列表不被遮挡
+  if (!local.alive) setMapOpen(false);
+
+  // 首次进入 / 重生瞬间镜头直接回到角色位置
+  if (local.alive) {
+    if (!netCamSnapped || !wasAlive) {
+      camera.snap(local);
+      netCamSnapped = true;
+    }
+  }
+  wasAlive = local.alive;
+
+  camera.update(dt, local, input.mouseX, input.mouseY, view);
+}
 
 startLoop({
   fixedStep: 1 / 60,
@@ -479,7 +842,10 @@ startLoop({
       return;
     }
     if (mode === 'home') {
-      if (input.consumeAction('menu') && menu.open()) menu.hide();
+      if (input.consumeAction('menu')) {
+        if (menu.open()) menu.hide();
+        else if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+      }
       input.consumeJump();
       input.consumeClick();
       input.consumeAction('reload');
@@ -490,6 +856,13 @@ startLoop({
       return;
     }
 
+    // 联机对局：服务器权威模拟，客户端只发送输入并渲染快照（菜单打开也不暂停）
+    if (netMode) {
+      updateNetPlay(dt);
+      return;
+    }
+
+    // ---- 以下为单人对局 ----
     // 全局按键：菜单开关（菜单打开时暂停对局）
     if (input.consumeAction('menu')) menu.toggle();
 
@@ -575,7 +948,7 @@ startLoop({
       match,
       camera,
       view,
-      time: simTime,
+      time: netMode && match ? match.time : simTime,
       mapOpen,
       mapKey: keyLabel(input.bindings.map && input.bindings.map[0]),
       mouse: { x: input.mouseX, y: input.mouseY },

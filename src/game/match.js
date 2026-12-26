@@ -1,5 +1,6 @@
 // 对局逻辑：玩家/人机的生命周期、开火、弹药与换弹、子弹飞行与命中、伤害、呼吸回血、死亡与重生
-// 纯逻辑无 DOM 依赖，之后上服务端时可整体复用（把 localCtl 换成网络输入包）
+// 纯逻辑无 DOM 依赖：单机模式（1 玩家 + 1 人机）与联机权威服务器共用同一套逻辑（服务器传入 controls: Map<playerId, ctl>）。
+// 视觉层（粒子 / 飘字 / 冲击波 / 震屏）在服务端 headless 模式下跳过；联机客户端通过 playNetEvent + updateCosmetic 还原。
 import { clamp } from '../core/math.js';
 import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone } from './player.js';
 import { WEAPONS } from './weapons.js';
@@ -8,20 +9,15 @@ import { createBotState, updateBot, getBotSkill, DEFAULT_BOT_SKILL } from './bot
 import {
   initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, switchSlot, swapSlot,
 } from './loadout.js';
+import { paletteForTheme, TEAM_RED } from './themes.js';
 
 // 主 / 副武器切换与阵亡选枪（实现见 loadout.js），main.js 从这里引用
 export { selectWeapon, switchSlot, swapSlot };
 
-// 角色配色：本地玩家（米白 + 红）与人机（淡紫 + 琥珀）区分
+// 角色配色：单机主角（红主题）与人机（琥珀主题）；联机由 themes.js 按玩家主题色生成
 const PALETTES = {
-  hero: {
-    front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44',
-    eye: '#141a33', gunBody: '#10142a', gunEdge: '#4b5b8f', gunAccent: '#5eead4', tag: '#5eead4',
-  },
-  bot: {
-    front: '#e9defc', back: '#a394c9', accent: '#ffb347', accentDark: '#c97f1f',
-    eye: '#171332', gunBody: '#16122c', gunEdge: '#6b5d92', gunAccent: '#ffb347', tag: '#ffb347',
-  },
+  hero: paletteForTheme(TEAM_RED),
+  bot: paletteForTheme('#ffb347'),
 };
 
 export const MAX_HP = 100;
@@ -34,34 +30,43 @@ export const HIT_FLASH_TIME = 0.24; // 受击闪白持续时间（角色闪白 /
 const HIT_MARK_TIME = { hit: 0.2, head: 0.32, kill: 0.52 };
 const HIT_MARK_RANK = { hit: 1, head: 2, kill: 3 };
 
+// 无输入时的默认控制（阵亡 / 未收到网络输入）
 const NEUTRAL_CTL = {
   left: false, right: false, jumpHeld: false, jumpPressed: false,
   crouch: false, prone: false, jet: false,
 };
 
-export function createMatch(world, opts = {}) {
-  const botSkill = getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL);
-  const match = {
+function baseMatch(world, opts = {}) {
+  return {
     world,
     time: 0,
     players: [],
     bullets: [],
     particles: [],
     nextId: 1,
-    local: null,
+    local: null, // 本地玩家（单机主角 / 联机客户端自己的角色；服务器权威模拟中为 null）
     bot: null,
-    botSkill: botSkill.id, // 人机实力档位（'easy'|'normal'|'hard'|'master'），设置面板可改，updateBot 实时读取
+    botSkill: getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL).id, // 人机实力档位（设置面板可改）
+    mode: 'ffa', // 'ffa' 自由击杀 | 'teams' 红蓝组队
+    net: false, // 是否联机对局（队伍免伤等规则）
+    headless: false, // 权威服务器为 true：跳过视觉粒子/飘字/特效，只跑逻辑
     hitMark: 0, // 本地玩家命中敌人的准星反馈剩余时间
     hitMarkMax: 0.2, // 本次命中反馈的总时长（用于动画进度）
     hitKind: 'hit', // 'hit' 普通命中 | 'head' 爆头 | 'kill' 击杀
-    floaters: [], // 世界空间飘字：伤害数字 / 爆头 / 击杀 { kind, x, y, vx, vy, life, maxLife, value, crit, toLocal, text, ... }
-    effects: [], // 世界空间瞬时特效：冲击波圆环 { type:'ring', x, y, color, r0, r1, life, maxLife, width }
+    floaters: [], // 世界空间飘字：伤害数字 / 爆头 / 击杀
+    effects: [], // 世界空间瞬时特效：冲击波圆环 / 爆炸闪光
     autoReload: true, // 设置面板可关：打空弹夹是否自动换弹
-    events: [], // 本帧事件（击杀/开火/换弹等），之后接音效/联机广播用
+    events: [], // 本帧事件（击杀/开火/换弹等），联机时由服务器收集后广播
   };
+}
 
+// ---------- 创建对局 ----------
+
+// 单机对局：主角 + 1 个人机（保持原接口）
+export function createMatch(world, opts = {}) {
+  const match = baseMatch(world, opts);
   const hero = spawnEntity(match, {
-    name: '你',
+    name: opts.playerName || '你',
     isBot: false,
     palette: PALETTES.hero,
     x: world.spawn.x,
@@ -77,11 +82,75 @@ export function createMatch(world, opts = {}) {
     x: world.botSpawn.x,
     y: world.botSpawn.y,
   });
-  bot.ai = createBotState(botSkill.id);
+  bot.ai = createBotState(match.botSkill);
 
   match.local = hero;
   match.bot = bot;
   return match;
+}
+
+// 联机对局（空场）：服务器传 headless=true 做权威模拟；客户端传 headless=false 作为渲染用对局容器，local 由快照设置
+export function createNetMatch(world, opts = {}) {
+  const match = baseMatch(world, opts);
+  match.mode = opts.mode === 'teams' ? 'teams' : 'ffa';
+  match.net = true;
+  match.headless = opts.headless !== false;
+  match.autoReload = true;
+  match.local = null;
+  match.bot = null;
+  return match;
+}
+
+// 联机加入一名玩家（服务器调用）：按房间分配好的 id / 主题色 / 队伍 / 武器配置出生
+export function addNetPlayer(match, o = {}) {
+  const p = createPlayer(0, 0);
+  const id = Number.isInteger(o.id) ? o.id : match.nextId;
+  Object.assign(p, {
+    id,
+    name: o.name || '无名忍者',
+    isBot: false,
+    palette: paletteForTheme(o.color),
+    color: o.color || TEAM_RED,
+    colorId: o.colorId || null,
+    team: match.mode === 'teams' ? o.team || null : null,
+    hp: MAX_HP,
+    maxHp: MAX_HP,
+    alive: false,
+    respawn: 0,
+    weapon: 0,
+    ammo: 0,
+    reloadT: 0,
+    nextFire: 0,
+    fireBuffer: 0,
+    trigger: false,
+    triggerPressed: false,
+    muzzleFlash: 0,
+    recoil: 0,
+    hitFlash: 0,
+    hpRegenDelay: 0,
+    regenning: false,
+    kills: 0,
+    deaths: 0,
+    lastSeq: 0,
+  });
+  match.nextId = Math.max(match.nextId, id + 1);
+  initLoadout(p, o.loadout && o.loadout.primaryId, o.loadout && o.loadout.secondaryId, o.loadout && o.loadout.slot);
+  match.players.push(p);
+  const pt = pickSpawn(match, p);
+  Object.assign(p, createPlayer(pt.x, pt.y));
+  p.hp = p.maxHp;
+  p.alive = true;
+  p.respawn = 0;
+  match.events.push({ type: 'spawn', id: p.id });
+  return p;
+}
+
+// 联机移除玩家（掉线 / 离开房间）
+export function removeNetPlayer(match, id) {
+  const i = match.players.findIndex((p) => p.id === id);
+  if (i < 0) return false;
+  match.players.splice(i, 1);
+  return true;
 }
 
 function spawnEntity(match, o) {
@@ -91,6 +160,9 @@ function spawnEntity(match, o) {
     name: o.name,
     isBot: o.isBot,
     palette: o.palette,
+    color: o.palette && o.palette.accent,
+    colorId: null,
+    team: null,
     hp: MAX_HP,
     maxHp: MAX_HP,
     alive: true,
@@ -109,52 +181,77 @@ function spawnEntity(match, o) {
     regenning: false,
     kills: 0,
     deaths: 0,
+    lastSeq: 0,
   });
   initLoadout(p, o.primaryId, o.secondaryId, o.slot);
   match.players.push(p);
   return p;
 }
 
-// 推进一帧对局。
-// localCtl: { left,right,jumpHeld,jumpPressed,crouch,prone,jet,reloadPressed, aim:{x,y}, trigger, triggerPressed }
-export function updateMatch(match, dt, localCtl) {
-  match.time += dt;
-  match.hitMark = Math.max(0, match.hitMark - dt);
-  match.events.length = 0;
+// ---------- 每帧推进 ----------
 
-  const hero = match.local;
-  const world = match.world;
-
-  // ---- 本地玩家：存活时可切主/副武器（1 / 2 / Q），阵亡倒计时里通过 selectWeapon() 换枪（UI 点击调用） ----
-  if (hero.alive) {
-    if (localCtl.slot === 'swap') swapSlot(match, hero);
-    else if (localCtl.slot === 'primary' || localCtl.slot === 'secondary') switchSlot(match, hero, localCtl.slot);
-    if (localCtl.reloadPressed) startReload(match, hero);
+// 把一名人类玩家的输入应用到角色（存活时处理切枪 / 换弹 / 移动 / 瞄准 / 扳机；阵亡时只走重力与落地）
+function applyPlayerControl(match, p, ctl, dt, world) {
+  if (p.alive) {
+    if (ctl.slot === 'swap') swapSlot(match, p);
+    else if (ctl.slot === 'primary' || ctl.slot === 'secondary') switchSlot(match, p, ctl.slot);
+    if (ctl.reloadPressed) startReload(match, p);
     updatePlayer(
-      hero,
+      p,
       {
-        left: localCtl.left,
-        right: localCtl.right,
-        jumpHeld: localCtl.jumpHeld,
-        jumpPressed: localCtl.jumpPressed,
-        crouch: localCtl.crouch,
-        prone: localCtl.prone,
-        jet: localCtl.jet,
+        left: !!ctl.left,
+        right: !!ctl.right,
+        jumpHeld: !!ctl.jumpHeld,
+        jumpPressed: !!ctl.jumpPressed,
+        crouch: !!ctl.crouch,
+        prone: !!ctl.prone,
+        jet: !!ctl.jet,
       },
       dt,
       world,
     );
-    updateAim(hero, localCtl.aim);
-    hero.trigger = !!localCtl.trigger;
-    hero.triggerPressed = !!localCtl.triggerPressed;
+    // 联机：客户端直接上传瞄准角度（aimAngle）；单机：传鼠标世界坐标由 updateAim 换算角度与朝向
+    if (typeof ctl.aimAngle === 'number' && Number.isFinite(ctl.aimAngle)) {
+      p.aim = ctl.aimAngle;
+      p.facing = Math.cos(p.aim) >= 0 ? 1 : -1;
+    } else if (ctl.aim) {
+      updateAim(p, ctl.aim);
+    }
+    p.trigger = !!ctl.trigger;
+    p.triggerPressed = !!ctl.triggerPressed;
   } else {
-    updatePlayer(hero, NEUTRAL_CTL, dt, world);
-    hero.trigger = false;
-    hero.triggerPressed = false;
+    updatePlayer(p, NEUTRAL_CTL, dt, world);
+    p.trigger = false;
+    p.triggerPressed = false;
+  }
+}
+
+// 推进一帧对局。
+// localCtl: 单机本地玩家控制 { left,right,jumpHeld,jumpPressed,crouch,prone,jet,reloadPressed, aim:{x,y}, trigger, triggerPressed, slot }
+// controls: 联机服务器用 Map<playerId, ctl>；ctl 可用 aimAngle 代替 aim
+export function updateMatch(match, dt, localCtl, controls = null) {
+  match.time += dt;
+  match.events.length = 0;
+
+  const world = match.world;
+
+  // ---- 人类玩家（单机主角 / 联机所有真人） ----
+  for (const p of match.players) {
+    if (p.isBot) continue;
+    let ctl = null;
+    if (p === match.local) ctl = localCtl;
+    else if (controls) ctl = controls.get(p.id) || null;
+    if (!ctl) {
+      updatePlayer(p, NEUTRAL_CTL, dt, world);
+      p.trigger = false;
+      p.triggerPressed = false;
+      continue;
+    }
+    applyPlayerControl(match, p, ctl, dt, world);
   }
 
   // ---- 人机 ----
-  updateBot(match, match.bot, dt);
+  if (match.bot) updateBot(match, match.bot, dt);
 
   // ---- 通用：冷却、回血、换弹、开火、重生 ----
   for (const p of match.players) {
@@ -198,15 +295,29 @@ export function updateMatch(match, dt, localCtl) {
     p.triggerPressed = false;
   }
 
+  updateBullets(match, dt);
+
+  // 视觉：喷气尾焰、飘字、冲击波、粒子（服务器权威模拟中 headless=true 时跳过）
+  updateCosmetic(match, dt);
+}
+
+// 仅表现层推进（联机客户端每帧调用）：命中标记、喷气火焰粒子、火箭尾迹、飘字、冲击波、粒子
+export function updateCosmetic(match, dt) {
+  if (match.headless) return;
+  match.hitMark = Math.max(0, match.hitMark - dt);
+
   // 喷气尾焰粒子
   for (const p of match.players) {
     if (p.alive && p.jetting && p.jetPower > 0.3) emitJetSparks(match, p, dt);
   }
+  // 火箭弹尾迹（单机在 updateBullets 里已生成；联机客户端没有跑 updateBullets，这里补上）
+  if (match.net) {
+    for (const b of match.bullets) {
+      if (b.kind === 'rocket' && Math.random() < dt * 80) spawnRocketTrail(match, b);
+    }
+  }
 
-  updateBullets(match, dt);
-  updateParticles(match, dt);
-
-  // ---- 飘字与冲击波特效 ----
+  // 飘字
   for (let i = match.floaters.length - 1; i >= 0; i--) {
     const f = match.floaters[i];
     f.life -= dt;
@@ -219,11 +330,13 @@ export function updateMatch(match, dt, localCtl) {
     f.vy += 44 * dt; // 先往上飘，再慢慢减速
     f.pop = Math.max(0, f.pop - dt * 8);
   }
+  // 冲击波 / 爆炸闪光
   for (let i = match.effects.length - 1; i >= 0; i--) {
     const e = match.effects[i];
     e.life -= dt;
     if (e.life <= 0) match.effects.splice(i, 1);
   }
+  updateParticles(match, dt);
 }
 
 // ---------- 武器 / 弹药 ----------
@@ -268,6 +381,7 @@ function tryFire(match, p) {
       damage: w.damage,
       crit: w.headshot || 1, // 命中头部时的伤害倍率
       owner: p.id,
+      team: match.mode === 'teams' ? p.team : null, // 组队模式：子弹不会命中队友
       life: w.range,
       maxLife: w.range,
       color: w.color,
@@ -301,7 +415,9 @@ function updateBullets(match, dt) {
     const y1 = b.y + b.vy * dt;
 
     const sHit = raycastSolids(b.x, b.y, x1, y1, solids);
-    const pHit = raycastPlayers(b.x, b.y, x1, y1, match.players, b.owner, b.hit);
+    // 组队模式：跳过同队玩家（队友之间不挡子弹也不掉血）
+    const pFilterTeam = match.mode === 'teams' ? b.team : null;
+    const pHit = raycastPlayers(b.x, b.y, x1, y1, match.players, b.owner, b.hit, pFilterTeam);
     const ts = sHit ? sHit.t : Infinity;
     const tp = pHit ? pHit.t : Infinity;
 
@@ -354,7 +470,7 @@ function updateBullets(match, dt) {
 
     b.x = x1;
     b.y = y1;
-    if (b.kind === 'rocket' && Math.random() < dt * 80) spawnRocketTrail(match, b);
+    if (b.kind === 'rocket' && !match.net && Math.random() < dt * 80) spawnRocketTrail(match, b);
     b.life -= Math.hypot(b.vx, b.vy) * dt;
     if (b.life <= 0) {
       if (b.explode) explode(match, b.x, b.y, b.explode, b.owner, b.color);
@@ -367,6 +483,7 @@ function updateBullets(match, dt) {
 
 // 火箭弹尾迹（烟 + 火星）
 function spawnRocketTrail(match, b) {
+  if (match.headless) return;
   const ps = match.particles;
   if (ps.length > 560) return;
   const sp = Math.hypot(b.vx, b.vy) || 1;
@@ -387,26 +504,34 @@ function spawnRocketTrail(match, b) {
   });
 }
 
-// 爆炸：范围伤害（距爆心越近越高、被实体墙挡住则无伤）+ 冲击波击退（发射者自己可借爆风火箭跳，自伤打折）
-function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
-  const radius = ex.radius;
+// 爆炸视觉：闪光 + 两层冲击波 + 火花（单机与联机客户端共用）
+function explosionVisuals(match, x, y, radius, color = '#ff7a45') {
+  if (match.headless) return;
   addEffect(match, { type: 'flash', x, y, r: radius * 0.95, color, life: 0.24, maxLife: 0.24 });
   addEffect(match, { type: 'ring', x, y, color: '#fff1c4', r0: 10, r1: radius * 1.05, life: 0.34, width: 4 });
   addEffect(match, { type: 'ring', x, y, color, r0: 6, r1: radius * 0.8, life: 0.26, width: 3 });
   spawnSparks(match, x, y, '#ffd27a', 24, 0, 440, Math.PI, 520);
   spawnSparks(match, x, y, color, 14, 0, 330, Math.PI, 420);
   spawnSparks(match, x, y, '#4a5066', 10, -Math.PI / 2, 150, 1.1, 280);
+}
+
+// 爆炸：范围伤害（距爆心越近越高、被实体墙挡住则无伤、组队不打队友）+ 冲击波击退（发射者自己可借爆风火箭跳，自伤打折）
+function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
+  explosionVisuals(match, x, y, ex.radius, color);
 
   const solids = match.world.solids;
+  const owner = match.players.find((q) => q.id === ownerId) || null;
   const hits = [];
   for (const p of match.players) {
     if (!p.alive) continue;
+    const isOwner = p.id === ownerId;
+    // 组队模式：爆风不影响队友（也不推动队友）
+    if (!isOwner && match.mode === 'teams' && owner && owner.team && p.team === owner.team) continue;
     const cx = p.x;
     const cy = p.y - p.height * 0.5;
     const d = Math.hypot(cx - x, cy - y);
-    const reach = radius + p.width * 0.5;
+    const reach = ex.radius + p.width * 0.5;
     if (d >= reach) continue;
-    const isOwner = p.id === ownerId;
     // 爆风会被实体墙挡住（发射者自身不受遮挡限制，贴墙也能炸自己）
     if (!isOwner && raycastSolids(x, y, cx, cy, solids)) continue;
     const k = clamp(1 - d / reach, 0, 1);
@@ -437,7 +562,7 @@ function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
       explosive: true,
     });
   }
-  match.events.push({ type: 'explosion', x, y, radius, owner: ownerId });
+  match.events.push({ type: 'explosion', x, y, radius: ex.radius, owner: ownerId, color });
 }
 
 // 吸血：给发射者回复生命（不超过上限）
@@ -446,8 +571,9 @@ function healPlayer(match, ownerId, amount) {
   if (!owner || !owner.alive || amount <= 0) return;
   if (owner.hp >= owner.maxHp) return;
   owner.hp = Math.min(owner.maxHp, owner.hp + amount);
-  spawnSparks(match, owner.x + (Math.random() * 2 - 1) * 9, owner.y - owner.height * 0.6, '#7dffa8', 3, -Math.PI / 2, 95, 0.8, 120);
   match.events.push({ type: 'heal', id: owner.id, amount, by: ownerId });
+  if (match.headless) return;
+  spawnSparks(match, owner.x + (Math.random() * 2 - 1) * 9, owner.y - owner.height * 0.6, '#7dffa8', 3, -Math.PI / 2, 95, 0.8, 120);
 }
 
 // 减速：取更强的减速比例并刷新持续时间
@@ -460,22 +586,15 @@ function applySlow(victim, amount, time) {
 
 // ---------- 伤害 / 死亡 / 重生 ----------
 
-function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
-  if (!victim.alive) return;
-
+// 伤害视觉：受击闪白粒子、命中冲击环、伤害飘字、本地命中标记（单机与联机客户端共用）
+function damageVisuals(match, victim, dmg, ownerId, vx, vy, info = {}) {
+  if (match.headless) return;
   const headshot = !!info.headshot;
-  const toLocal = victim === match.local;
-  const fromLocal = ownerId === match.local.id;
+  const toLocal = !!match.local && victim === match.local;
+  const fromLocal = !!match.local && ownerId === match.local.id;
   const hx = info.x ?? victim.x;
   const hy = info.y ?? victim.y - victim.height * 0.6;
   const dirA = Math.atan2(-vy, -vx);
-
-  victim.hp -= dmg;
-  victim.hitFlash = HIT_FLASH_TIME; // 受击闪白（角色本体 + 受伤者红屏）
-  victim.hpRegenDelay = HP_REGEN_DELAY; // 受伤重置呼吸回血计时
-  victim.regenning = false;
-  const sp = Math.hypot(vx, vy) || 1;
-  victim.vx += (vx / sp) * 34 * (headshot ? 1.3 : 1); // 爆头击退更猛一点
 
   // 命中粒子 + 冲击波：爆头金色更大，普通红色
   if (headshot) {
@@ -492,8 +611,58 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
 
   // 本地玩家打中了人：准星命中反馈（击杀 > 爆头 > 普通）
   if (fromLocal) markHit(match, headshot ? 'head' : 'hit');
+}
 
-  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, x: hx, y: hy });
+// 击杀视觉：阵亡爆散粒子 + 两层冲击波 + 击杀飘字 + 本地击杀标记
+function killVisuals(match, victim, killer, headshot) {
+  if (match.headless) return;
+  const fromLocal = !!match.local && killer === match.local;
+  const cx = victim.x;
+  const cy = victim.y - victim.height * 0.55;
+  const accent = (victim.palette && victim.palette.accent) || '#ff6b7a';
+  const front = (victim.palette && victim.palette.front) || '#ffffff';
+  spawnSparks(match, cx, cy, accent, 26, -Math.PI / 2, 420, 3.0, 520);
+  spawnSparks(match, cx, cy, front, 14, -Math.PI / 2, 280, 3.0, 520);
+  spawnSparks(match, cx, cy, '#ffffff', 8, -Math.PI / 2, 200, 3.14, 420);
+  addEffect(match, { type: 'ring', x: cx, y: cy, color: accent, r0: 12, r1: 96, life: 0.42, width: 3.6 });
+  addEffect(match, { type: 'ring', x: cx, y: cy, color: '#ffffff', r0: 4, r1: 58, life: 0.3, width: 2.2 });
+  match.floaters.push({
+    kind: 'kill',
+    victim: victim.id,
+    x: cx,
+    y: cy - 24,
+    vx: 0,
+    vy: -30,
+    life: 1.05,
+    maxLife: 1.05,
+    value: 0,
+    text: headshot ? '爆头击杀' : '击杀',
+    sub: fromLocal ? '+1' : '',
+    crit: headshot,
+    toLocal: fromLocal,
+    pop: 1,
+  });
+  if (match.floaters.length > 60) match.floaters.splice(0, match.floaters.length - 60);
+  if (fromLocal) markHit(match, 'kill');
+}
+
+function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
+  if (!victim.alive) return;
+
+  const headshot = !!info.headshot;
+  const hx = info.x ?? victim.x;
+  const hy = info.y ?? victim.y - victim.height * 0.6;
+
+  victim.hp -= dmg;
+  victim.hitFlash = HIT_FLASH_TIME; // 受击闪白（角色本体 + 受伤者红屏）
+  victim.hpRegenDelay = HP_REGEN_DELAY; // 受伤重置呼吸回血计时
+  victim.regenning = false;
+  const sp = Math.hypot(vx, vy) || 1;
+  victim.vx += (vx / sp) * 34 * (headshot ? 1.3 : 1); // 爆头击退更猛一点
+
+  // 视觉：粒子 / 飘字 / 命中标记（服务器 headless 跳过）
+  damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy });
+  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, x: hx, y: hy, vx, vy });
 
   if (victim.hp <= 0) {
     victim.hp = 0;
@@ -508,41 +677,63 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
     victim.jetting = false;
     victim.rollT = 0;
 
-    const killer = match.players.find((p) => p.id === ownerId);
-    if (killer) killer.kills++;
+    const killer = match.players.find((p) => p.id === ownerId) || null;
+    // 自杀（火箭跳 / 自己的爆炸）不计击杀
+    if (killer && killer.id !== victim.id) killer.kills++;
 
-    // 阵亡爆散：更多粒子 + 两层冲击波 + 击杀飘字
+    killVisuals(match, victim, killer, headshot);
     const cx = victim.x;
     const cy = victim.y - victim.height * 0.55;
-    spawnSparks(match, cx, cy, victim.palette.accent, 26, -Math.PI / 2, 420, 3.0, 520);
-    spawnSparks(match, cx, cy, victim.palette.front, 14, -Math.PI / 2, 280, 3.0, 520);
-    spawnSparks(match, cx, cy, '#ffffff', 8, -Math.PI / 2, 200, 3.14, 420);
-    addEffect(match, { type: 'ring', x: cx, y: cy, color: victim.palette.accent, r0: 12, r1: 96, life: 0.42, width: 3.6 });
-    addEffect(match, { type: 'ring', x: cx, y: cy, color: '#ffffff', r0: 4, r1: 58, life: 0.3, width: 2.2 });
-    match.floaters.push({
-      kind: 'kill',
+    match.events.push({
+      type: 'kill',
+      killer: killer && killer.id !== victim.id ? killer.id : null,
+      victim: victim.id,
+      headshot,
       x: cx,
-      y: cy - 24,
-      vx: 0,
-      vy: -30,
-      life: 1.05,
-      maxLife: 1.05,
-      value: 0,
-      text: headshot ? '爆头击杀' : '击杀',
-      sub: killer === match.local ? '+1' : '',
-      crit: headshot,
-      toLocal: killer === match.local,
-      pop: 1,
+      y: cy,
     });
-    if (match.floaters.length > 60) match.floaters.splice(0, match.floaters.length - 60);
+  }
+}
 
-    if (fromLocal) markHit(match, 'kill');
-    match.events.push({ type: 'kill', killer: killer ? killer.id : null, victim: victim.id, headshot });
+// 联机客户端：把服务器广播的事件还原成粒子 / 飘字 / 冲击波 / 命中标记
+export function playNetEvent(match, ev) {
+  if (!match || match.headless || !ev) return;
+  switch (ev.type) {
+    case 'damage': {
+      const victim = match.players.find((p) => p.id === ev.target);
+      if (!victim) break;
+      damageVisuals(match, victim, ev.dmg, ev.by, ev.vx || 0, ev.vy || 0, {
+        headshot: !!ev.headshot,
+        x: ev.x,
+        y: ev.y,
+      });
+      break;
+    }
+    case 'kill': {
+      const victim = match.players.find((p) => p.id === ev.victim);
+      if (!victim) break;
+      const killer = match.players.find((p) => p.id === ev.killer) || null;
+      killVisuals(match, victim, killer, !!ev.headshot);
+      break;
+    }
+    case 'explosion':
+      explosionVisuals(match, ev.x, ev.y, ev.radius, ev.color || '#ff7a45');
+      break;
+    case 'heal': {
+      const owner = match.players.find((p) => p.id === ev.id);
+      if (owner && owner.alive && !match.headless) {
+        spawnSparks(match, owner.x + (Math.random() * 2 - 1) * 9, owner.y - owner.height * 0.6, '#7dffa8', 3, -Math.PI / 2, 95, 0.8, 120);
+      }
+      break;
+    }
+    default:
+      break;
   }
 }
 
 // 准星命中标记：按 击杀 > 爆头 > 普通 的优先级刷新
 function markHit(match, kind) {
+  if (match.headless) return;
   const cur = match.hitMark > 0 ? HIT_MARK_RANK[match.hitKind] || 0 : 0;
   if (HIT_MARK_RANK[kind] < cur) return;
   match.hitKind = kind;
@@ -550,8 +741,9 @@ function markHit(match, kind) {
   match.hitMarkMax = match.hitMark;
 }
 
-// 世界空间伤害飘字：同目标 80ms 内再次受击则累加数值并重新弹一下
+// 世界空间伤害飘字：同目标短时间内的多次命中累加数值并重新弹一下
 function addDamageFloater(match, victim, x, y, dmg, headshot, toLocal) {
+  if (match.headless) return;
   const prev = match.floaters.find(
     (f) => f.kind === 'dmg' && f.victim === victim.id && f.maxLife - f.life < 0.08,
   );
@@ -581,11 +773,12 @@ function addDamageFloater(match, victim, x, y, dmg, headshot, toLocal) {
 }
 
 function addEffect(match, e) {
+  if (match.headless) return;
   match.effects.push({ maxLife: e.life, ...e });
   if (match.effects.length > 40) match.effects.splice(0, match.effects.length - 40);
 }
 
-// 选择离所有存活敌人尽量远的重生点（带一点随机）
+// 选择离所有存活敌人尽量远的重生点（带一点随机）；组队模式同队不参与避让（出生位置本身也尽量分散）
 function pickSpawn(match, p) {
   const pts = match.world.spawnPoints;
   let best = pts[0];
@@ -594,6 +787,7 @@ function pickSpawn(match, p) {
     let nearest = Infinity;
     for (const o of match.players) {
       if (o === p || !o.alive) continue;
+      if (match.mode === 'teams' && p.team && o.team === p.team) continue;
       nearest = Math.min(nearest, Math.hypot(o.x - pt.x, o.y - pt.y));
     }
     const score = (nearest === Infinity ? 1e9 : nearest) + Math.random() * 120;
@@ -616,7 +810,7 @@ function respawnPlayer(match, p) {
   p.respawn = 0;
   p.regenning = false;
   p.hpRegenDelay = 0;
-  // 人机重生时随机换一把主武器 + 一把副武器；本地玩家保留阵亡期间选好的主/副武器（当前槽位也保留）
+  // 人机重生时随机换一把主武器 + 一把副武器；真人玩家保留阵亡期间选好的主/副武器（当前槽位也保留）
   if (p.isBot) randomizeBotLoadout(p);
   refillSlots(p);
   p.reloadT = 0;
@@ -637,12 +831,13 @@ function respawnPlayer(match, p) {
     p.ai.assault = false;
     p.ai.plan = null;
   }
-  match.events.push({ type: 'respawn', id: p.id });
+  match.events.push({ type: 'respawn', id: p.id, x: pt.x, y: pt.y });
 }
 
 // ---------- 粒子 ----------
 
 export function spawnSparks(match, x, y, color, count, baseAngle = 0, speed = 180, spread = 1.1, gravity = 420) {
+  if (match.headless) return;
   const ps = match.particles;
   for (let i = 0; i < count; i++) {
     const a = baseAngle + (Math.random() * 2 - 1) * spread;
@@ -666,6 +861,7 @@ export function spawnSparks(match, x, y, color, count, baseAngle = 0, speed = 18
 
 // 喷气尾焰小粒子：从肩背后方沿推力反方向喷出
 function emitJetSparks(match, p, dt) {
+  if (match.headless) return;
   const ps = match.particles;
   if (ps.length > 560 || Math.random() > dt * 46) return;
   const s = getShoulderPoint(p);

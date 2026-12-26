@@ -100,13 +100,13 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 角色标记
+  // 角色标记（联机：每人使用自己的主题色 / 队伍色；本地玩家额外有脉冲圈与准星箭头）
   for (const p of match.players) {
     if (!p.alive) continue;
     const isLocal = p === local;
     const px = X(p.x);
     const py = Y(p.y - p.height * 0.5);
-    const color = isLocal ? '#5eead4' : '#ffb347';
+    const color = (p.palette && p.palette.tag) || (isLocal ? '#5eead4' : '#ffb347');
 
     // 朝向/瞄准指示线
     const len = 44;
@@ -129,7 +129,7 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
     // 本地玩家外圈脉冲
     if (isLocal) {
       const pulse = 10 + Math.sin(time * 4) * 2.5;
-      ctx.strokeStyle = 'rgba(94, 234, 212, 0.55)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(px, py, pulse, 0, TAU);
@@ -175,11 +175,17 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
   ctx.fillText(`松开 ${mapKey} 关闭`, W / 2 + 16, oy - 29);
 
   // 图例（右上角空白处）
-  const legend = [
-    { type: 'dot', color: '#5eead4', label: '你' },
-    { type: 'dot', color: '#ffb347', label: '人机' },
-    { type: 'view', label: '当前视野' },
-  ];
+  const legend = match.net
+    ? [
+        { type: 'dot', color: (local && local.palette && local.palette.tag) || '#5eead4', label: '你' },
+        { type: 'dot', color: match.mode === 'teams' ? '#8fc1ff' : '#c9d4ff', label: match.mode === 'teams' ? '红 / 蓝队' : '其他玩家（各自主题色）' },
+        { type: 'view', label: '当前视野' },
+      ]
+    : [
+        { type: 'dot', color: '#ff4d5e', label: '你' },
+        { type: 'dot', color: '#ffb347', label: '人机' },
+        { type: 'view', label: '当前视野' },
+      ];
   ctx.font = `500 12px ${FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';

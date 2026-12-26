@@ -93,8 +93,9 @@ export function listenAsync(server, port, host = '0.0.0.0') {
 // 命令行直接运行：npm run dev / node server/dev-server.js
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  const { createGameServer } = await import('./game-server.js');
   const port = Number(process.env.PORT || 5173);
-  const server = createStaticServer();
+  const server = createGameServer();
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') console.error(`端口 ${port} 已被占用；换端口请用 PORT=xxx，或直接运行一键启动 node server/start.mjs`);
     else console.error('服务器出错：', err);

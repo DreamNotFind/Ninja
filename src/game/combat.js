@@ -24,11 +24,13 @@ export function raycastSolids(x0, y0, x1, y1, solids) {
 
 // 线段与存活玩家碰撞盒求最近命中：返回 {t, x, y, player}（x/y 为命中点，用于判定爆头/飘字位置）或 null
 // ignore：要跳过的玩家 id 数组（穿透弹已命中的目标不会再次命中）
-export function raycastPlayers(x0, y0, x1, y1, players, excludeId, ignore = null) {
+// ownerTeam：组队模式下的子弹所属队伍（同队玩家直接跳过，不挡子弹也不受伤害）
+export function raycastPlayers(x0, y0, x1, y1, players, excludeId, ignore = null, ownerTeam = null) {
   let best = null;
   let bestT = Infinity;
   for (const p of players) {
     if (!p.alive || p.id === excludeId) continue;
+    if (ownerTeam && p.team === ownerTeam) continue;
     if (ignore && ignore.length && ignore.includes(p.id)) continue;
     const half = p.width / 2;
     const box = { x: p.x - half, y: p.y - p.height, w: p.width, h: p.height };
