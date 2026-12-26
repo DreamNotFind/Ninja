@@ -1,0 +1,11 @@
+{
+  "name": "ninja-arena",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ninja.io 风格的 2D 横版多人射击网页游戏（局域网联机筹备中）",
+  "scripts": {
+    "dev": "node server/dev-server.js",
+    "start": "node server/dev-server.js"
+  }
+}
