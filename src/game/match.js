@@ -94,7 +94,7 @@ function spawnEntity(match, o) {
 }
 
 // 推进一帧对局。
-// localCtl: { left,right,jumpHeld,jumpPressed,crouch,prone,jet,reloadPressed, aim:{x,y}, trigger, triggerPressed, weaponSlot, cycleWeapon, wheel }
+// localCtl: { left,right,jumpHeld,jumpPressed,crouch,prone,jet,reloadPressed, aim:{x,y}, trigger, triggerPressed }
 export function updateMatch(match, dt, localCtl) {
   match.time += dt;
   match.hitMark = Math.max(0, match.hitMark - dt);
@@ -103,7 +103,7 @@ export function updateMatch(match, dt, localCtl) {
   const hero = match.local;
   const world = match.world;
 
-  // ---- 本地玩家：存活时锁定武器，只有阵亡倒计时里才能换枪 ----
+  // ---- 本地玩家：存活时锁定武器；阵亡倒计时里通过 selectWeapon() 换枪（UI 点击调用） ----
   if (hero.alive) {
     if (localCtl.reloadPressed) startReload(match, hero);
     updatePlayer(
@@ -124,7 +124,6 @@ export function updateMatch(match, dt, localCtl) {
     hero.trigger = !!localCtl.trigger;
     hero.triggerPressed = !!localCtl.triggerPressed;
   } else {
-    applyWeaponSwitch(hero, localCtl);
     updatePlayer(hero, NEUTRAL_CTL, dt, world);
     hero.trigger = false;
     hero.triggerPressed = false;
@@ -186,21 +185,20 @@ export function updateMatch(match, dt, localCtl) {
 
 // ---------- 武器 / 弹药 ----------
 
-// 只在阵亡状态调用：换枪立即给新枪装满弹夹，重生时按新武器出枪
-function applyWeaponSwitch(p, ctl) {
-  const n = WEAPONS.length;
-  const prev = p.weapon;
-  if (ctl.weaponSlot != null && ctl.weaponSlot >= 0 && ctl.weaponSlot < n) p.weapon = ctl.weaponSlot;
-  else if (ctl.cycleWeapon) p.weapon = (p.weapon + 1) % n;
-  else if (ctl.wheel) p.weapon = (p.weapon + ctl.wheel + n * 4) % n;
-  if (p.weapon !== prev) {
-    p.nextFire = 0;
-    p.reloadT = 0;
-    p.fireBuffer = 0;
-    p.ammo = WEAPONS[p.weapon].mag;
-    p.muzzleFlash = 0;
-    p.recoil = 0;
-  }
+// 阵亡倒计时里换枪（由选枪面板点击调用；存活时无效）：立即给新枪装满弹夹，重生时按新武器出枪
+export function selectWeapon(match, p, index) {
+  if (!p || p.alive) return false;
+  if (!Number.isInteger(index) || index < 0 || index >= WEAPONS.length) return false;
+  if (index === p.weapon) return false;
+  p.weapon = index;
+  p.ammo = WEAPONS[index].mag;
+  p.reloadT = 0;
+  p.nextFire = 0;
+  p.fireBuffer = 0;
+  p.muzzleFlash = 0;
+  p.recoil = 0;
+  match.events.push({ type: 'weaponSelect', id: p.id, weapon: WEAPONS[index].id });
+  return true;
 }
 
 function startReload(match, p) {
@@ -381,6 +379,8 @@ function respawnPlayer(match, p) {
     p.ai.stuckT = 0;
     p.ai.flyT = 0;
     p.ai.burstT = 0;
+    p.ai.assault = false;
+    p.ai.plan = null;
   }
   match.events.push({ type: 'respawn', id: p.id });
 }

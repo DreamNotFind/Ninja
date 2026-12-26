@@ -1,5 +1,7 @@
-// ESC 菜单面板：左侧「设置」「按键」两个选项；打开时对局暂停
+// ESC 菜单面板：左侧「设置」「按键」「武器库」三个选项；打开时对局暂停
 import { ACTIONS, DEFAULT_BINDINGS, cloneBindings, keyLabel, saveBindings } from '../core/input.js';
+import { WEAPONS } from '../game/weapons.js';
+import { createGunArt, weaponKind, weaponStatRows } from './weaponcards.js';
 
 /**
  * @param {object} o
@@ -7,8 +9,10 @@ import { ACTIONS, DEFAULT_BINDINGS, cloneBindings, keyLabel, saveBindings } from
  * @param {object} o.settings  可被原地修改的设置对象
  * @param {object} o.defaults  默认设置
  * @param {(s:object, reset?:boolean)=>void} o.onSettingsChange 设置改动后回调（应用+保存）
+ * @param {object} o.palette   角色配色（武器库贴图用）
+ * @param {()=>number} o.getEquipped 当前装备的武器下标（武器库标「已装备」）
  */
-export function createMenu({ input, settings, defaults, onSettingsChange }) {
+export function createMenu({ input, settings, defaults, onSettingsChange, palette, getEquipped }) {
   const root = document.getElementById('menu');
   const tabs = [...root.querySelectorAll('.menu-tab')];
   const pages = [...root.querySelectorAll('.menu-page')];
@@ -23,6 +27,8 @@ export function createMenu({ input, settings, defaults, onSettingsChange }) {
     resetSettings: document.getElementById('reset-settings'),
     keyList: document.getElementById('key-list'),
     resetKeys: document.getElementById('reset-keys'),
+    armoryGrid: document.getElementById('armory-grid'),
+    armoryCount: document.getElementById('armory-count'),
     close: document.getElementById('menu-close'),
   };
 
@@ -69,6 +75,60 @@ export function createMenu({ input, settings, defaults, onSettingsChange }) {
     renderSettings();
     onSettingsChange(settings, true);
   });
+
+  // ---------- 武器库 ----------
+  const armoryCards = [];
+
+  function buildArmory() {
+    el.armoryGrid.innerHTML = '';
+    armoryCards.length = 0;
+    WEAPONS.forEach((w, i) => {
+      const card = document.createElement('article');
+      card.className = 'armory-card';
+      card.style.setProperty('--wc', w.color);
+
+      const art = document.createElement('div');
+      art.className = 'armory-art';
+      art.appendChild(createGunArt(w.id, palette, w.color, 240, 104));
+
+      const head = document.createElement('div');
+      head.className = 'armory-head';
+      const title = document.createElement('h3');
+      title.textContent = w.name;
+      const kind = document.createElement('span');
+      kind.className = 'armory-type';
+      kind.textContent = weaponKind(w);
+      const eq = document.createElement('span');
+      eq.className = 'armory-eq';
+      eq.textContent = '已装备';
+      head.append(title, kind, eq);
+
+      const stats = document.createElement('div');
+      stats.className = 'armory-stats';
+      for (const row of weaponStatRows(w)) {
+        const item = document.createElement('div');
+        item.title = row.hint || '';
+        const label = document.createElement('span');
+        label.textContent = row.label;
+        const val = document.createElement('b');
+        val.textContent = row.value;
+        item.append(label, val);
+        stats.appendChild(item);
+      }
+
+      card.append(art, head, stats);
+      card.addEventListener('click', () => card.blur());
+      el.armoryGrid.appendChild(card);
+      armoryCards.push(card);
+    });
+    if (el.armoryCount) el.armoryCount.textContent = String(WEAPONS.length);
+  }
+
+  // 刷新「已装备」标记（打开菜单、换枪后都会同步）
+  function refreshArmory() {
+    const cur = getEquipped ? getEquipped() : -1;
+    armoryCards.forEach((c, i) => c.classList.toggle('equipped', i === cur));
+  }
 
   // ---------- 按键 ----------
   function buildKeyList() {
@@ -155,6 +215,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange }) {
     input.clearKeys();
     renderSettings();
     buildKeyList();
+    refreshArmory();
     el.close.focus({ preventScroll: true });
   }
 
@@ -174,6 +235,8 @@ export function createMenu({ input, settings, defaults, onSettingsChange }) {
 
   el.close.addEventListener('click', hide);
 
+  buildArmory();
+
   return {
     toggle,
     open: () => open,
@@ -181,6 +244,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange }) {
     refresh() {
       renderSettings();
       buildKeyList();
+      refreshArmory();
     },
   };
 }

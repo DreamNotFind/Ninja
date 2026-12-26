@@ -166,8 +166,8 @@ export function updatePlayer(p, ctl, dt, world) {
   let jetting = false;
   let skipGravity = false;
 
-  // 翻滚：喷气中同时按 W + A/D（一次喷气只能触发一次）
-  if (jetHeld && !p.rollUsed && jumpHeld && wish !== 0 && p.rollT <= 0 && p.energy >= P.ROLL_COST) {
+  // 翻滚：喷气中同时按 W + A/D（一次喷气只能触发一次）；人机传 roll:false 关闭，便于稳定悬停
+  if (ctl.roll !== false && jetHeld && !p.rollUsed && jumpHeld && wish !== 0 && p.rollT <= 0 && p.energy >= P.ROLL_COST) {
     const len = Math.hypot(wish, P.ROLL_UP);
     p.rollDirX = wish / len;
     p.rollDirY = -P.ROLL_UP / len;

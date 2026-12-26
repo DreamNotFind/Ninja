@@ -3,12 +3,13 @@ import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
-import { createMatch, updateMatch } from './game/match.js';
+import { createMatch, updateMatch, selectWeapon } from './game/match.js';
 import { WEAPONS } from './game/weapons.js';
 import { PHYS } from './game/player.js';
 import { Renderer } from './render/renderer.js';
 import { drawGunIcon } from './render/gun.js';
 import { createMenu } from './ui/menu.js';
+import { createDeathPicker } from './ui/deathpicker.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -80,6 +81,14 @@ const menu = createMenu({
     applySettings();
     saveSettings();
   },
+  palette: local.palette,
+  getEquipped: () => local.weapon,
+});
+
+// 阵亡后屏幕中央的武器列表：点击卡片换枪（只有阵亡时 selectWeapon 才生效）
+const deathPicker = createDeathPicker({
+  palette: local.palette,
+  onPick: (index) => selectWeapon(match, local, index),
 });
 
 // ---------- HUD ----------
@@ -96,9 +105,6 @@ const ui = {
   gunPreview: document.getElementById('gun-preview'),
   kills: document.getElementById('kills'),
   deaths: document.getElementById('deaths'),
-  weapons: document.getElementById('weapons'),
-  banner: document.getElementById('death-banner'),
-  respawnText: document.getElementById('respawn-text'),
   flash: document.getElementById('damage-flash'),
 };
 const gunCtx = ui.gunPreview.getContext('2d');
@@ -109,19 +115,6 @@ function drawWeaponPreview() {
   previewWeapon = local.weapon;
   drawGunIcon(gunCtx, WEAPONS[local.weapon].id, local.palette, ui.gunPreview.width, ui.gunPreview.height);
 }
-
-// 按武器表动态生成槽位（存活时锁定，阵亡倒计时里才能切换）
-const weaponChips = WEAPONS.map((w, i) => {
-  const el = document.createElement('span');
-  el.className = 'wchip';
-  const k = document.createElement('kbd');
-  k.textContent = String(i + 1);
-  el.appendChild(k);
-  el.appendChild(document.createTextNode(w.short || w.name));
-  ui.weapons.appendChild(el);
-  return el;
-});
-ui.weapons.title = '阵亡倒计时里可按 1-4 / Q / 滚轮换枪';
 
 function syncHud() {
   const hp = Math.max(0, Math.round(local.hp));
@@ -147,9 +140,7 @@ function syncHud() {
 
   let tip = '';
   let reloading = false;
-  if (!local.alive) {
-    tip = '阵亡中 · 1-4 / Q 切换武器';
-  } else if (local.reloadT > 0) {
+  if (local.alive && local.reloadT > 0) {
     tip = `换弹中 ${Math.min(w.reload, local.reloadT).toFixed(1)}s`;
     reloading = true;
   }
@@ -157,17 +148,15 @@ function syncHud() {
   ui.reloadTip.classList.toggle('show', !!tip);
   ui.reloadTip.classList.toggle('reloading', reloading);
 
+  // 战绩（右上角）
   ui.kills.textContent = String(local.kills);
   ui.deaths.textContent = String(local.deaths);
-  weaponChips.forEach((el, i) => el.classList.toggle('active', i === local.weapon));
-  ui.weapons.classList.toggle('locked', local.alive);
 
-  const dead = !local.alive;
-  ui.banner.classList.toggle('show', dead);
-  if (dead) ui.respawnText.textContent = `${Math.max(0, local.respawn).toFixed(1)} 秒后重生`;
+  // 阵亡倒计时与中央武器列表
+  deathPicker.update(local);
 
   // 受伤红屏
-  ui.flash.style.opacity = dead ? '0' : String(Math.min(0.85, (local.hitFlash / 0.18) * 0.85));
+  ui.flash.style.opacity = local.alive ? String(Math.min(0.85, (local.hitFlash / 0.18) * 0.85)) : '0';
 }
 
 // ---------- 视口 ----------
@@ -206,6 +195,7 @@ window.__game = {
   view,
   input,
   menu,
+  deathPicker,
   settings,
   applySettings,
   get mapOpen() { return mapOpen; },
@@ -221,7 +211,6 @@ startLoop({
       // 暂停期间丢弃游戏输入边沿，避免关闭菜单后补按
       input.consumeJump();
       input.consumeClick();
-      input.consumeWheel();
       input.consumeAction('reload');
       input.consumeAction('map');
       return;
@@ -229,15 +218,8 @@ startLoop({
 
     simTime += dt;
 
-    // 地图、切枪（切枪只在阵亡时生效，由对局逻辑判断）
     if (input.consumeAction('map')) setMapOpen(!mapOpen);
 
-    let weaponSlot = null;
-    for (let i = 0; i < WEAPONS.length; i++) {
-      if (input.consumePress('Digit' + (i + 1)) || input.consumePress('Numpad' + (i + 1))) weaponSlot = i;
-    }
-    const cycleWeapon = input.consumePress('KeyQ');
-    const wheel = input.consumeWheel();
     const jumpPressed = input.consumeJump();
     const clicked = input.consumeClick();
     const reloadPressed = input.consumeAction('reload');
@@ -257,10 +239,10 @@ startLoop({
       aim: mouseWorld,
       trigger: input.mouseDown,
       triggerPressed: clicked,
-      weaponSlot,
-      cycleWeapon,
-      wheel,
     });
+
+    // 阵亡时收起地图，让中央武器列表不被遮挡
+    if (!local.alive && mapOpen) setMapOpen(false);
 
     // 重生瞬间镜头直接回到人物位置
     if (local.alive && !wasAlive) camera.snap(local);

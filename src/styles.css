@@ -37,37 +37,162 @@ body {
   background: radial-gradient(ellipse at center, rgba(255, 40, 60, 0) 42%, rgba(255, 40, 60, 0.58) 100%);
 }
 
-/* 阵亡提示 */
-#death-banner {
+/* 阵亡后屏幕中央的武器选择列表（不暂停对局，倒计时照常走） */
+#death-picker {
   position: fixed;
-  left: 50%;
-  top: 36%;
-  transform: translate(-50%, -50%) scale(0.96);
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+#death-picker.show { opacity: 1; }
+body.menu-open #death-picker,
+body.map-open #death-picker { opacity: 0; }
+
+.dp-panel {
+  pointer-events: none;
+  width: min(752px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px 20px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(21, 29, 64, 0.9), rgba(7, 11, 28, 0.94));
+  border: 1px solid rgba(130, 160, 255, 0.24);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(94, 234, 212, 0.06) inset;
+  backdrop-filter: blur(8px);
+  transform: translateY(10px) scale(0.98);
+  transition: transform 0.2s ease;
+}
+#death-picker.show .dp-panel { pointer-events: auto; transform: translateY(0) scale(1); }
+body.menu-open #death-picker .dp-panel { pointer-events: none; }
+
+.dp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dp-head b {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 8px;
+  color: #ff5d70;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+  padding-left: 4px;
+}
+.dp-respawn {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+  color: #ffc2ca;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 93, 112, 0.13);
+  border: 1px solid rgba(255, 93, 112, 0.32);
+  white-space: nowrap;
+}
+.dp-sub {
+  margin: 6px 0 14px;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: rgba(190, 204, 255, 0.62);
+}
+
+.dp-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 10px;
+  overflow-y: auto;
+  padding: 3px 4px 4px 3px;
+  margin: -3px -4px -4px -3px;
+}
+
+.dp-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
+  padding: 12px 10px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(140, 165, 240, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: #dfe6ff;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+.dp-card:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(94, 234, 212, 0.55);
+}
+.dp-card:active { transform: translateY(0) scale(0.985); }
+.dp-card:focus-visible {
+  outline: 2px solid rgba(94, 234, 212, 0.75);
+  outline-offset: 2px;
+}
+.dp-card canvas {
+  display: block;
+  flex: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5));
   pointer-events: none;
+}
+.dp-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: #f0f3ff;
+}
+.dp-name::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wc, #5eead4);
+  box-shadow: 0 0 8px var(--wc, #5eead4);
+  flex: none;
+}
+.dp-meta {
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: rgba(190, 204, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dp-tag {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #06231f;
+  background: #5eead4;
   opacity: 0;
-  transition: opacity 0.18s ease, transform 0.18s ease;
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
-  z-index: 5;
+  transform: scale(0.85);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  pointer-events: none;
 }
-#death-banner.show {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+.dp-card.selected {
+  border-color: #5eead4;
+  background: rgba(94, 234, 212, 0.1);
+  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.35), 0 10px 26px rgba(0, 0, 0, 0.35);
 }
-#death-banner b {
-  font-size: 34px;
-  letter-spacing: 10px;
-  color: #ff5d70;
-  font-weight: 800;
-}
-#death-banner span {
-  font-size: 13px;
-  letter-spacing: 2px;
-  color: rgba(220, 228, 255, 0.78);
-}
+.dp-card.selected .dp-tag { opacity: 1; transform: scale(1); }
 
 #hud {
   position: fixed;
@@ -81,6 +206,53 @@ body {
 }
 body.menu-open #hud { opacity: 0.18; }
 body.map-open #hud { opacity: 0; }
+
+.hud-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* 右上角战绩 */
+.score {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  padding: 8px 16px 9px;
+  border-radius: 12px;
+  background: rgba(8, 12, 30, 0.62);
+  border: 1px solid rgba(130, 160, 255, 0.16);
+  backdrop-filter: blur(6px);
+}
+.score-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  min-width: 40px;
+}
+.score-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: rgba(196, 208, 255, 0.6);
+}
+.score-item b {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.5px;
+  color: #5eead4;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+.score-item.deaths b { color: #ff7b8a; }
+.score-sep {
+  width: 1px;
+  align-self: stretch;
+  background: rgba(140, 165, 240, 0.18);
+}
 
 .title {
   display: flex;
@@ -282,63 +454,6 @@ body.map-open #hud { opacity: 0; }
 }
 .reload-tip.show.reloading { color: #ffcf80; }
 .reload-tip.show:not(.reloading) { color: #8fb7ff; }
-
-/* 武器槽：存活时锁定（只能阵亡倒计时里换枪） */
-.weapons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  transition: opacity 0.15s ease;
-}
-.weapons.locked .wchip:not(.active) { opacity: 0.42; }
-.weapons.locked .wchip.active { opacity: 0.9; }
-.weapons:not(.locked) .wchip {
-  border-color: rgba(94, 234, 212, 0.32);
-  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.06) inset;
-}
-
-.wchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px 3px 4px;
-  border-radius: 7px;
-  border: 1px solid rgba(140, 160, 230, 0.2);
-  background: rgba(255, 255, 255, 0.04);
-  font-size: 11px;
-  color: rgba(210, 220, 255, 0.7);
-  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
-  white-space: nowrap;
-}
-
-.wchip kbd {
-  font: 700 10px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: rgba(220, 228, 255, 0.75);
-  background: rgba(255, 255, 255, 0.08);
-  padding: 3px 4px;
-  border-radius: 4px;
-  min-width: 15px;
-  text-align: center;
-  box-shadow: none;
-}
-
-.wchip.active {
-  background: #5eead4;
-  border-color: #5eead4;
-  color: #071022;
-  font-weight: 700;
-}
-.wchip.active kbd {
-  background: rgba(7, 16, 34, 0.85);
-  color: #a7f3d0;
-}
-
-.score {
-  font-size: 12px;
-  color: rgba(210, 220, 255, 0.62);
-  letter-spacing: 0.5px;
-}
-.score b { color: #e8ecff; font-weight: 700; margin: 0 2px; }
 
 kbd {
   font: 600 11px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -616,6 +731,122 @@ kbd {
 }
 @keyframes pulse {
   50% { opacity: 0.62; }
+}
+
+/* 武器库 */
+.menu-sub b {
+  color: #5eead4;
+  font-weight: 700;
+}
+.armory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(246px, 1fr));
+  gap: 12px;
+  padding-bottom: 4px;
+}
+.armory-card {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(130, 160, 230, 0.18);
+  background: rgba(255, 255, 255, 0.035);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.armory-card:hover {
+  border-color: rgba(160, 185, 255, 0.36);
+  background: rgba(255, 255, 255, 0.055);
+}
+.armory-card.equipped {
+  border-color: rgba(94, 234, 212, 0.55);
+  background: rgba(94, 234, 212, 0.06);
+  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.08) inset;
+}
+.armory-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background:
+    radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--wc, #5eead4) 16%, transparent), transparent 70%),
+    rgba(4, 8, 22, 0.45);
+  border: 1px solid rgba(130, 160, 230, 0.1);
+}
+.armory-art canvas {
+  display: block;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+}
+.armory-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+}
+.armory-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: #f0f3ff;
+  white-space: nowrap;
+}
+.armory-head h3::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wc, #5eead4);
+  box-shadow: 0 0 8px var(--wc, #5eead4);
+  flex: none;
+}
+.armory-type {
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(200, 212, 255, 0.68);
+  white-space: nowrap;
+}
+.armory-eq {
+  margin-left: auto;
+  display: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #06231f;
+  background: #5eead4;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.armory-card.equipped .armory-eq { display: inline-block; }
+
+.armory-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.armory-stats div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(130, 160, 230, 0.13);
+  font-size: 11.5px;
+  color: rgba(185, 200, 255, 0.58);
+  cursor: default;
+}
+.armory-stats b {
+  color: #e8ecff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .menu-close {

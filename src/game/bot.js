@@ -1,11 +1,14 @@
 // 人机 AI：和本地玩家共用同一套 updatePlayer 物理与武器/弹药系统，只负责"产生输入"
-// v0.3：板子变为实体后，纵向靠喷气背包飞行；目标在高处且头顶被板子挡住时先横向绕出
+// 目标在高处时用喷气背包强攻：走到一条直通目标高度的"净空起飞列"，一口气升到巡航高度，再平飞过去落到同一层；途中更高的平台/墙会自动抬高巡航高度越过
 import { clamp, angleDiff } from '../core/math.js';
 import { updatePlayer, getShoulderPoint } from './player.js';
 import { raycastSolids } from './combat.js';
 import { WEAPONS } from './weapons.js';
 
-const CEIL_SCAN = 380; // 向上探测头顶挡板的高度
+const RISE_PER_ENERGY = 14; // 喷气上升每点能量大约能升多少 px（实际约 17，取值留余量）
+const CRUISE_COST = 0.045; // 平飞巡航每 px 大约耗多少能量
+const MAX_BUDGET = 96; // 一次起飞最多攒到这么多能量就出发
+const ENERGY_LIMIT = 88; // 估算耗能超过它的起飞列直接不要（一罐能量不够）
 
 export function createBotState() {
   return {
@@ -20,28 +23,9 @@ export function createBotState() {
     restT: 0, // 点射间隔（歇火）
     firePulse: 0, // 半自动武器点射节流
     aggroT: 1.0, // 进场/重生后的反应时间，期间只走位不开枪
+    assault: false, // 强攻中：目标在比自己高的位置，准备飞上去
+    plan: null, // 强攻计划：{ x: 起飞列, baseY: 起飞高度, goalY: 目标层基准高度, cruiseY: 实际巡航高度, phase: 'walk'|'ascend'|'cruise'|'drop' }
   };
-}
-
-// 头顶最近的挡板（板子/箱子底）：向上飞会被它顶住。
-// 返回 { dir: 往哪边横向绕(+1右/-1左), dist: 需要移动的距离 }，没有挡板返回 null。
-function ceilingBlock(world, p) {
-  const top = p.y - p.height;
-  const half = p.width / 2 + 8;
-  let best = null;
-  for (const s of world.solids) {
-    if (s.kind === 'ground') continue;
-    if (s.y >= p.y - 4) continue; // 顶面在脚下（正踩着或更低）：不算头顶挡板
-    const bottom = s.y + s.h;
-    if (bottom > top + 2 || bottom < top - CEIL_SCAN) continue; // 要完全在头顶上方、且在探测范围内
-    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-    if (!best || bottom < best.bottom) best = { s, bottom };
-  }
-  if (!best) return null;
-  const s = best.s;
-  const dir = p.x <= s.x + s.w / 2 ? -1 : 1;
-  const edge = dir < 0 ? s.x : s.x + s.w;
-  return { dir, dist: Math.abs(p.x - edge) + half + 12 };
 }
 
 // 站在高处的平台上、目标在下方：往最近的平台边缘走，准备掉下去
@@ -51,6 +35,110 @@ function edgeDir(bot) {
   const leftD = bot.x - s.x;
   const rightD = s.x + s.w - bot.x;
   return leftD <= rightD ? -1 : 1;
+}
+
+// 地面上朝 dir 走一小段后是否还有落脚面（防止对枪走位时自己掉下平台）
+function groundAhead(world, bot, dir, ahead = 46) {
+  if (dir === 0) return true;
+  const px = bot.x + dir * (bot.width / 2 + ahead);
+  for (const s of world.solids) {
+    if (px < s.x || px > s.x + s.w) continue;
+    if (Math.abs(s.y - bot.y) <= 6) return true;
+  }
+  return false;
+}
+
+// 同层对枪走位：想往 want 走时先看脚下，不行就换反方向，都不行就站住
+function safeMove(world, bot, want) {
+  if (want === 0 || !bot.onGround) return want;
+  if (groundAhead(world, bot, want)) return want;
+  const back = -want;
+  if (groundAhead(world, bot, back)) return back;
+  return 0;
+}
+
+// 平飞路径上的巡航高度：从 fromX 到 toX、脚底在 goalY 平飞时，若有更高的平台/墙挡在路径上，
+// 就把巡航高度抬到越过它们为止（最终从上方落到目标所在的那一层）
+function cruiseClearY(world, fromX, toX, goalY, half, height) {
+  const a = Math.min(fromX, toX) - half;
+  const b = Math.max(fromX, toX) + half;
+  let y = goalY;
+  for (let pass = 0; pass < 4; pass++) {
+    let raised = false;
+    for (const s of world.solids) {
+      if (s.kind === 'ground') continue;
+      if (s.x >= b || s.x + s.w <= a) continue; // 横向不沾边
+      if (s.y >= y - 2) continue; // 顶面在脚底以下：从上方掠过
+      if (s.y + s.h <= y - height - 6) continue; // 整个在头顶上方：从下方钻过
+      y = s.y - 6;
+      raised = true;
+    }
+    if (!raised) break;
+  }
+  return y;
+}
+
+// 规划强攻起飞点：在当前能走到的地方里，找一条从落脚面直通目标上方（含头顶高度）的净空竖列，
+// 走路到它正下方 → 垂直升到巡航高度 → 平飞到目标正上方。成本 = 走路距离 + 0.6 × 平飞距离
+// 一次喷气只有一罐能量，估算耗能超过上限的列直接淘汰
+function findLaunch(world, bot, targetX, goalY) {
+  const half = bot.width / 2;
+  const groundY = (world.solids.find((s) => s.kind === 'ground') || { y: 1240 }).y;
+  const fromY = bot.onGround ? bot.y : groundY;
+  const fromX = bot.x;
+
+  // 当前高度上挡路的墙（脚底以上、身体高度范围内）；含墙厚 + 身体半宽
+  const walls = world.solids.filter(
+    (s) => s.kind !== 'ground' && s.y < fromY - 6 && s.y + s.h > fromY - bot.height,
+  );
+  const walkBlocked = (x) => {
+    const a = Math.min(fromX, x);
+    const b = Math.max(fromX, x);
+    for (const s of walls) {
+      if (x >= s.x - half && x <= s.x + s.w + half) continue; // 起点/终点就在墙里不算
+      if (s.x - half < b && s.x + s.w + half > a) return true;
+    }
+    return false;
+  };
+
+  let best = null;
+  for (let x = 60; x <= world.w - 60; x += 8) {
+    if (walkBlocked(x)) continue;
+
+    // x 处的落脚面：不高于当前脚底的最高表面（踩在平台上就取平台顶；没有就落到地面）
+    let surf = null;
+    for (const s of world.solids) {
+      if (x < s.x + half - 2 || x > s.x + s.w - half + 2) continue;
+      if (s.y > fromY + 2) continue;
+      if (x < s.x || x > s.x + s.w) continue;
+      if (surf === null || s.y > surf) surf = s.y;
+    }
+    if (surf === null) surf = groundY;
+    if (surf < goalY + 6) continue; // 已经和目标差不多高，不需要起飞
+
+    // 这一列起飞、平飞到目标上方需要的巡航高度（途中有更高的平台/墙就抬升越过）
+    const cruiseY = cruiseClearY(world, x, targetX, goalY, half, bot.height);
+    const topY = cruiseY - bot.height - 6; // 升到巡航高度时头顶也要留出空间
+
+    // 竖向净空：从头顶留白到落脚面之间不能有任何实体
+    let clear = true;
+    for (const s of world.solids) {
+      if (s.kind === 'ground') continue;
+      if (x + half + 2 <= s.x || x - half - 2 >= s.x + s.w) continue;
+      if (s.y + s.h <= topY || s.y >= surf) continue;
+      clear = false;
+      break;
+    }
+    if (!clear) continue;
+
+    // 一罐能量够不够：垂直升高 + 平飞（保守估算，留余量）
+    const need = (surf - cruiseY) / RISE_PER_ENERGY + Math.abs(x - targetX) * CRUISE_COST + 6;
+    if (need > ENERGY_LIMIT) continue;
+
+    const cost = Math.abs(x - fromX) + 0.6 * Math.abs(x - targetX) + (surf - goalY) * 0.03;
+    if (!best || cost < best.cost) best = { x, baseY: surf, cruiseY, cost };
+  }
+  return best;
 }
 
 export function updateBot(match, bot, dt) {
@@ -70,6 +158,7 @@ export function updateBot(match, bot, dt) {
   ai.restT -= dt;
   ai.firePulse -= dt;
   ai.aggroT -= dt;
+  ai.flyT = Math.max(0, ai.flyT - dt);
 
   // 每 0.18~0.4 秒换一次瞄准误差：枪法有抖动，玩家可以靠走位躲
   if (ai.aimErrT <= 0) {
@@ -99,40 +188,132 @@ export function updateBot(match, bot, dt) {
   let jet = false;
   const absDx = Math.abs(dx);
   const dirX = Math.sign(dx) || 1;
-  const targetHigher = target.y < bot.y - 70;
+  const targetHigher = target.y < bot.y - 46; // 目标明显更高：得飞上去
   const targetLower = target.y > bot.y + 90;
-  const block = targetHigher ? ceilingBlock(world, bot) : null;
-  const canFly = bot.energy > 9;
   const wantGo = absDx > 40;
 
-  if (targetHigher) {
-    if (block) {
-      // 被头顶板子挡住：先横着绕到板子边缘外，再继续飞
-      move = block.dir;
-    } else {
-      if (dist > 620 || !hasLos) move = dirX;
-      else if (dist < 240) move = -dirX;
-      else move = strafeDir(ai);
-      if (canFly) {
-        jet = true;
-        if (bot.onGround) jump = true;
+  // 强攻状态：目标在高处时进入；落地到目标那一层、飞行途中目标换层、或目标阵亡才退出
+  if (!target.alive) {
+    ai.assault = false;
+    ai.plan = null;
+  }
+  if (target.alive && targetHigher) ai.assault = true;
+  if (ai.assault && bot.onGround && bot.y <= target.y + 10) {
+    ai.assault = false;
+    ai.plan = null;
+  }
+
+  if (ai.assault) {
+    const goalY = target.y - 40; // 基准巡航高度：脚底比目标所在平面高 40px，落到目标那层
+    let plan = ai.plan;
+
+    // 落到了别的层、或目标换了高度：走路途中就重新规划，飞行途中先放弃（落地再重来）
+    if (plan) {
+      const goalMoved = Math.abs(plan.goalY - goalY) > 32;
+      const landedWrong = bot.onGround && Math.abs(bot.y - plan.baseY) > 8;
+      if (landedWrong || (goalMoved && plan.phase === 'walk')) {
+        plan = null;
+      } else if (goalMoved) {
+        ai.assault = false;
+        ai.plan = null;
       }
     }
+
+    if (ai.assault && !plan) {
+      if (targetLower) {
+        // 目标已经掉到明显更低处：不飞了，交给下面的走位/下落逻辑
+        ai.assault = false;
+      } else {
+        const found = findLaunch(world, bot, target.x, goalY);
+        plan = found
+          ? { x: found.x, baseY: found.baseY, goalY, cruiseY: found.cruiseY, phase: 'walk' }
+          : null;
+        ai.plan = plan;
+      }
+    }
+
+    if (ai.assault && plan) {
+      // 中途落回地面/起飞面（能量耗尽等）：回到起飞阶段，先在地面等能量回够
+      if (bot.onGround && plan.phase !== 'walk' && bot.y > plan.cruiseY + 2) plan.phase = 'ascend';
+      if (plan.phase === 'walk') {
+        const dxp = plan.x - bot.x;
+        if (bot.onGround && Math.abs(bot.y - plan.baseY) <= 6 && Math.abs(dxp) <= 6) {
+          plan.phase = 'ascend';
+        } else if (Math.abs(dxp) > 4) {
+          move = Math.sign(dxp);
+        }
+      } else if (plan.phase === 'ascend') {
+        const budget = Math.min(
+          MAX_BUDGET,
+          (plan.baseY - plan.cruiseY) / RISE_PER_ENERGY + 4 + Math.abs(target.x - plan.x) * CRUISE_COST + 6,
+        );
+        if (bot.y <= plan.cruiseY) {
+          plan.phase = 'cruise';
+        } else if (bot.onGround && bot.energy < budget) {
+          // 在起飞点站着等能量回够（脚一旦离地就不再反悔，一口气升到巡航高度）
+          move = 0;
+        } else {
+          // 对准起飞列并垂直上升（横向只做小修正）
+          const dxp = plan.x - bot.x;
+          move = Math.abs(dxp) > 3 ? Math.sign(dxp) : 0;
+          jet = true;
+          if (bot.onGround) jump = true;
+        }
+      } else if (plan.phase === 'cruise') {
+        // 目标横向移动后路径上可能出现更高的障碍：巡航高度只升不降
+        const needY = cruiseClearY(world, plan.x, target.x, plan.goalY, bot.width / 2, bot.height);
+        if (needY < plan.cruiseY) plan.cruiseY = needY;
+
+        const dxc = target.x - bot.x;
+        const vDes = clamp(dxc * 4, -430, 430); // 接近目标时自动减速
+        if (bot.y > plan.cruiseY + 2) {
+          // 掉到巡航高度以下：先原地喷气升回去，别横飞撞到平台侧面
+          const dxp = plan.x - bot.x;
+          move = Math.abs(dxp) > 3 ? Math.sign(dxp) : 0;
+          if (bot.energy > 0.5) jet = true;
+        } else if (Math.abs(dxc) <= 12 && Math.abs(bot.vx) < 90) {
+          // 已经悬停在目标正上方：转下落
+          plan.phase = 'drop';
+        } else {
+          move = Math.abs(vDes - bot.vx) > 24 ? Math.sign(vDes - bot.vx) : 0;
+          // 高度保持：低于巡航线、或下坠将要穿过巡航线时点火（靠冲量把脚底托在巡航线之上）
+          if (bot.energy > 0.5 && (bot.y > plan.cruiseY || (bot.vy > 60 && bot.y > plan.cruiseY - 40))) jet = true;
+        }
+      } else if (plan.phase === 'drop') {
+        const dxc = target.x - bot.x;
+        if (bot.y >= plan.goalY - 4) {
+          // 降到目标层高度：结束强攻，自然落到目标那层
+          ai.assault = false;
+          ai.plan = null;
+          plan = null;
+        } else {
+          // 不喷气，只微调横向保持在目标正上方
+          const vDes = clamp(dxc * 4, -200, 200);
+          move = Math.abs(vDes - bot.vx) > 24 ? Math.sign(vDes - bot.vx) : 0;
+        }
+      }
+    }
+
+    if (ai.assault && !plan) {
+      // 没有可用计划（找不到够能量的起飞列）：先朝目标方向走/落下去，落地后会重新规划
+      move = dirX;
+    }
   } else if (hasLos) {
-    // 同一层且有视野：保持中距离左右横移对枪
-    if (dist > 600) move = dirX;
-    else if (dist < 240) move = -dirX;
-    else move = strafeDir(ai);
+    // 同一层且有视野：保持中距离左右横移对枪；近距走位时注意别自己掉下平台
+    let want;
+    if (dist > 600) want = dirX; // 离得远：直接走过去（走出平台边缘掉下去也没关系）
+    else if (dist < 240) want = -dirX;
+    else want = strafeDir(ai);
+    move = dist > 600 ? want : safeMove(world, bot, want);
   } else if (targetLower) {
     // 目标在低处且没视野：朝目标走；同列时走到脚下平台边缘掉下去
     move = wantGo ? dirX : edgeDir(bot);
   } else {
-    // 同层但被挡：绕过去
+    // 同层但被挡住：绕过去
     move = wantGo ? dirX : strafeDir(ai);
   }
 
-  // 卡住（想横向走却走不动）：能量够就喷气越过矮墙/塔楼，否则起跳试试
-  ai.flyT = Math.max(0, ai.flyT - dt);
+  // 卡住（想横向走却走不动）：能量够就喷气越过矮墙障碍，否则起跳试试
   if (move !== 0 && Math.abs(bot.vx) < 22 && bot.onGround) ai.stuckT += dt;
   else ai.stuckT = 0;
   if (ai.stuckT > 0.2) {
@@ -151,7 +332,6 @@ export function updateBot(match, bot, dt) {
     else ai.flyT = 0;
   }
 
-  // 喷气时自动进入翻滚（W + A/D 同时按，一次喷气一次）——只在有方向输入时触发
   // 开火：连发武器打点射（0.25~0.45s），然后歇 0.35~0.85s；单发武器按节奏点
   bot.trigger = false;
   bot.triggerPressed = false;
@@ -186,6 +366,7 @@ export function updateBot(match, bot, dt) {
       right: move > 0,
       jumpHeld,
       jumpPressed: jump && bot.onGround,
+      roll: false, // 人机不翻滚：W + 方向 + 喷气会触发翻滚，破坏悬停/爬升精度
       crouch: false,
       prone: false,
       jet,

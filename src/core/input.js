@@ -92,6 +92,13 @@ export function saveBindings(b) {
   }
 }
 
+// 叠在画面上的可点击 UI（菜单、阵亡选枪列表）：这些区域里的鼠标操作不算开火/喷气
+const UI_SELECTOR = '#menu, #death-picker';
+
+function inUi(target) {
+  return !!(target && target.closest && target.closest(UI_SELECTOR));
+}
+
 export class Input {
   constructor(canvas, bindings = DEFAULT_BINDINGS) {
     this.bindings = bindings;
@@ -103,7 +110,6 @@ export class Input {
     this._clickQueued = false; // 左键按下沿
     this._jumpQueued = false; // 跳跃键按下沿
     this._pressed = new Set(); // 一次性按键（具体含义由逻辑消费）
-    this._wheel = 0;
     this._capture = null; // 按键重绑定捕获回调（捕获期间吞掉所有按键）
 
     window.addEventListener('keydown', (e) => {
@@ -138,8 +144,8 @@ export class Input {
 
     window.addEventListener('mousedown', (e) => {
       if (this._capture) return;
+      if (inUi(e.target)) return;
       if (e.button === 0) {
-        if (e.target && e.target.closest && e.target.closest('#menu')) return; // 菜单里的点击不算开火
         if (!this.mouseDown) this._clickQueued = true;
         this.mouseDown = true;
       } else if (e.button === 2) {
@@ -152,14 +158,9 @@ export class Input {
       else if (e.button === 2) this.mouseRight = false;
     });
 
-    window.addEventListener('wheel', (e) => {
-      if (e.target && e.target.closest && e.target.closest('#menu')) return;
-      this._wheel += Math.sign(e.deltaY);
-    }, { passive: true });
-
     // 画布/游戏区域禁用右键菜单（菜单面板内保持正常行为）
     window.addEventListener('contextmenu', (e) => {
-      if (e.target && e.target.closest && e.target.closest('#menu')) return;
+      if (inUi(e.target)) return;
       e.preventDefault();
     });
   }
@@ -202,7 +203,6 @@ export class Input {
     this.mouseDown = false;
     this.mouseRight = false;
     this._pressed.clear();
-    this._wheel = 0;
   }
 
   // ---- 状态查询 ----
@@ -242,19 +242,5 @@ export class Input {
       }
     }
     return false;
-  }
-
-  // 固定按键（数字键/Q 等）是否在本帧被按下
-  consumePress(code) {
-    if (!this._pressed.has(code)) return false;
-    this._pressed.delete(code);
-    return true;
-  }
-
-  // 滚轮方向：+1 向下 / -1 向上（取一次后清零）
-  consumeWheel() {
-    const w = Math.sign(this._wheel);
-    this._wheel = 0;
-    return w;
   }
 }

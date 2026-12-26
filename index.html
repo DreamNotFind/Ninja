@@ -4,23 +4,46 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ninja Arena · 原型</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
   <canvas id="game"></canvas>
   <div id="vignette"></div>
   <div id="damage-flash"></div>
-  <div id="death-banner">
-    <b>已阵亡</b>
-    <span id="respawn-text"></span>
+
+  <!-- 阵亡后屏幕中央的武器列表：点击选择下一把枪 -->
+  <div id="death-picker" aria-hidden="true">
+    <div class="dp-panel" role="dialog" aria-label="阵亡 · 选择武器">
+      <header class="dp-head">
+        <b>已阵亡</b>
+        <span id="respawn-text" class="dp-respawn">2.5 秒后重生</span>
+      </header>
+      <p class="dp-sub">点击选择下一把武器，重生时携带</p>
+      <div id="dp-list" class="dp-list"></div>
+    </div>
   </div>
 
   <div id="hud">
-    <header class="title">
-      <span class="dot"></span>
-      <h1>NINJA <b>ARENA</b></h1>
-      <span class="tag">原型 v0.3 · 单机 + 人机</span>
-    </header>
+    <div class="hud-top">
+      <header class="title">
+        <span class="dot"></span>
+        <h1>NINJA <b>ARENA</b></h1>
+        <span class="tag">原型 v0.4 · 单机 + 人机</span>
+      </header>
+
+      <div class="score" aria-label="战绩">
+        <div class="score-item">
+          <span class="score-label">击杀</span>
+          <b id="kills">0</b>
+        </div>
+        <i class="score-sep"></i>
+        <div class="score-item deaths">
+          <span class="score-label">阵亡</span>
+          <b id="deaths">0</b>
+        </div>
+      </div>
+    </div>
 
     <div class="hud-bottom">
       <section class="panel status">
@@ -44,9 +67,6 @@
             <span id="reload-tip" class="reload-tip"></span>
           </div>
         </div>
-
-        <div id="weapons" class="weapons"></div>
-        <div class="score">击杀 <b id="kills">0</b> · 阵亡 <b id="deaths">0</b></div>
       </section>
     </div>
   </div>
@@ -58,6 +78,7 @@
         <div class="menu-brand"><span class="dot"></span>NINJA <b>ARENA</b></div>
         <button type="button" class="menu-tab active" data-tab="settings">设置</button>
         <button type="button" class="menu-tab" data-tab="keys">按键</button>
+        <button type="button" class="menu-tab" data-tab="armory">武器库</button>
         <div class="menu-foot">
           <div><kbd>Esc</kbd> 关闭菜单</div>
           <div>菜单打开时对局暂停</div>
@@ -107,9 +128,15 @@
 
       <section class="menu-page" data-page="keys" hidden>
         <h2>按键</h2>
-        <p class="menu-sub">点击「修改」后按下新按键；Esc 取消。左键射击、右键喷气固定为鼠标，数字键 1-4 / Q / 滚轮切枪固定。</p>
+        <p class="menu-sub">点击「修改」后按下新按键；Esc 取消。左键射击、右键喷气固定为鼠标；换枪在阵亡后点击屏幕中央的武器列表选择，不设快捷键。</p>
         <div id="key-list" class="key-list"></div>
         <button type="button" id="reset-keys" class="menu-btn">恢复默认按键</button>
+      </section>
+
+      <section class="menu-page" data-page="armory" hidden>
+        <h2>武器库</h2>
+        <p class="menu-sub">共 <b id="armory-count">4</b> 把武器。存活时武器锁定，阵亡后在屏幕中央的武器列表里点击切换；数据为单发/单颗弹丸数值，射程与弹速单位为 px。</p>
+        <div id="armory-grid" class="armory-grid"></div>
       </section>
 
       <button type="button" id="menu-close" class="menu-close" aria-label="关闭菜单">×</button>
