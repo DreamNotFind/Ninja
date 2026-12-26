@@ -397,6 +397,11 @@ body.map-open #hud { opacity: 0; }
   transition: width 0.1s linear, background 0.2s ease;
 }
 #hp-fill.low { background: linear-gradient(90deg, #ff4d5e, #ff8f9b); }
+/* 呼吸回血中：与喷气能量一样整条高亮发光 */
+#hp-fill.active {
+  background: linear-gradient(90deg, #6ff7d8, #e9fff9);
+  box-shadow: 0 0 10px rgba(130, 255, 225, 0.85);
+}
 
 #energy-fill {
   display: block;
@@ -411,26 +416,6 @@ body.map-open #hud { opacity: 0; }
   box-shadow: 0 0 10px rgba(130, 225, 255, 0.85);
 }
 #energy-fill.low { background: linear-gradient(90deg, #ff8a4c, #ffd08a); }
-
-.regen-tag {
-  display: none;
-  flex: none;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  color: #8ef5d0;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: rgba(94, 234, 212, 0.13);
-  white-space: nowrap;
-}
-.regen-tag.show {
-  display: inline-block;
-  animation: regenBlink 1.2s ease-in-out infinite;
-}
-@keyframes regenBlink {
-  50% { opacity: 0.45; }
-}
 
 /* 当前武器框：上排主 / 副武器槽位（可点击切换），下排当前武器贴图与弹药 */
 .weapon-box {

@@ -318,11 +318,12 @@ export function drawNinja(ctx, p, time) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 翻滚：绕身体中心前空翻一周
+  // 翻滚：绕身体中心空翻一周；移动方向与面朝方向相反时改为后空翻（反向旋转）
   if (p.rollT > 0) {
     const k = 1 - p.rollT / PHYS.ROLL_TIME;
+    const dir = (p.rollDirX || 0) * facing < 0 ? -1 : 1;
     ctx.translate(0, -28);
-    ctx.rotate(TAU * k);
+    ctx.rotate(TAU * k * dir);
     ctx.translate(0, 28);
   }
 

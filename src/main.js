@@ -162,7 +162,6 @@ const editor = createEditor({
 const ui = {
   hpFill: document.getElementById('hp-fill'),
   hpNum: document.getElementById('hp-num'),
-  regenTag: document.getElementById('regen-tag'),
   energyFill: document.getElementById('energy-fill'),
   energyNum: document.getElementById('energy-num'),
   ammoCur: document.getElementById('ammo-cur'),
@@ -258,7 +257,8 @@ function syncHud() {
   ui.hpFill.style.width = `${(hp / local.maxHp) * 100}%`;
   ui.hpFill.classList.toggle('low', hp <= 30);
   ui.hpNum.textContent = String(hp);
-  ui.regenTag.classList.toggle('show', local.alive && !!local.regenning);
+  // 呼吸回血中：生命条整条高亮（与喷气一致），不再显示文字提示
+  ui.hpFill.classList.toggle('active', local.alive && !!local.regenning);
 
   // 喷气能量
   const energy = Math.max(0, local.energy);
