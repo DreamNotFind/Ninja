@@ -4,7 +4,7 @@ import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
 import { createMatch, updateMatch, selectWeapon, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
-import { WEAPONS } from './game/weapons.js';
+import { WEAPONS, getWeapon, weaponIndex, DEFAULT_PRIMARY, DEFAULT_SECONDARY } from './game/weapons.js';
 import { PHYS } from './game/player.js';
 import { normalizeMapDef } from './game/mapdef.js';
 import { Renderer } from './render/renderer.js';
@@ -90,6 +90,40 @@ function applySettings() {
   vignetteEl.style.display = settings.vignette ? '' : 'none';
 }
 
+// ---------- 上次使用的武器（本地持久化） ----------
+// 记录上次对局的主 / 副武器与当前槽位；下次进入游戏（含刷新页面、换地图）自动沿用
+const LOADOUT_KEY = 'ninja.loadout.v1';
+
+function loadSavedLoadout() {
+  const out = { primary: DEFAULT_PRIMARY, secondary: DEFAULT_SECONDARY, slot: 'primary' };
+  try {
+    const raw = localStorage.getItem(LOADOUT_KEY);
+    if (!raw) return out;
+    const s = JSON.parse(raw);
+    const pw = getWeapon(s.primary);
+    if (pw && pw.slot === 'primary') out.primary = pw.id;
+    const sw = getWeapon(s.secondary);
+    if (sw && sw.slot === 'secondary') out.secondary = sw.id;
+    if (s.slot === 'primary' || s.slot === 'secondary') out.slot = s.slot;
+  } catch {
+    /* 忽略损坏的本地存储 */
+  }
+  return out;
+}
+
+function saveLoadout() {
+  if (!local || !local.slots) return;
+  try {
+    localStorage.setItem(LOADOUT_KEY, JSON.stringify({
+      primary: WEAPONS[local.slots.primary.weapon].id,
+      secondary: WEAPONS[local.slots.secondary.weapon].id,
+      slot: local.slot,
+    }));
+  } catch {
+    /* 忽略 */
+  }
+}
+
 // ---------- ESC 菜单（对局中暂停；主页的「设置」也复用它） ----------
 const menu = createMenu({
   input,
@@ -100,7 +134,12 @@ const menu = createMenu({
     saveSettings();
   },
   palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
-  getEquipped: () => (local && local.slots ? [local.slots.primary.weapon, local.slots.secondary.weapon] : []),
+  // 对局中显示当前主 / 副武器；未开局时显示上次保存的主 / 副武器
+  getEquipped: () => {
+    if (local && local.slots) return [local.slots.primary.weapon, local.slots.secondary.weapon];
+    const s = loadSavedLoadout();
+    return [weaponIndex(s.primary), weaponIndex(s.secondary)];
+  },
   onHome: () => goHome(),
 });
 
@@ -108,7 +147,7 @@ const menu = createMenu({
 const deathPicker = createDeathPicker({
   palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
   onPick: (index) => {
-    if (match && local) selectWeapon(match, local, index);
+    if (match && local && selectWeapon(match, local, index)) saveLoadout();
   },
 });
 
@@ -319,7 +358,13 @@ function goHome() {
 
 function createSession(def) {
   world = createWorld(def);
-  match = createMatch(world, { botSkill: settings.botSkill });
+  const saved = loadSavedLoadout(); // 沿用上次使用的主 / 副武器与槽位
+  match = createMatch(world, {
+    botSkill: settings.botSkill,
+    primaryId: saved.primary,
+    secondaryId: saved.secondary,
+    slot: saved.slot,
+  });
   local = match.local;
   camera = new Camera(world.w, world.h);
   camera.lookFactor = settings.lookFactor;
@@ -392,9 +437,22 @@ window.__game = {
   openEditor,
   get mapOpen() { return mapOpen; },
   loadout: {
-    switchSlot: (slot) => (match && local ? switchSlot(match, local, slot) : false),
-    swap: () => (match && local ? swapSlot(match, local) : false),
-    select: (i) => (match && local ? selectWeapon(match, local, i) : false),
+    switchSlot: (slot) => {
+      const ok = match && local ? switchSlot(match, local, slot) : false;
+      if (ok) saveLoadout();
+      return ok;
+    },
+    swap: () => {
+      const ok = match && local ? swapSlot(match, local) : false;
+      if (ok) saveLoadout();
+      return ok;
+    },
+    select: (i) => {
+      const ok = match && local ? selectWeapon(match, local, i) : false;
+      if (ok) saveLoadout();
+      return ok;
+    },
+    saved: () => loadSavedLoadout(),
   },
 };
 
@@ -484,6 +542,7 @@ startLoop({
 
     // 命中/击杀/受击的镜头震动（事件由对局逻辑产生）
     for (const ev of match.events) {
+      if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
         if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
         if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));

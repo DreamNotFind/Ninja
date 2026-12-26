@@ -1,20 +1,28 @@
 // 主 / 副武器装配与切换（纯逻辑，无 DOM 依赖）
 // 每个角色同时携带一把主武器与一把副武器，各自独立记录剩余弹药；存活时按 1 / 2 切槽、Q 互换，阵亡时可换任意槽位的枪。
 import {
-  WEAPONS, weaponIndex, DEFAULT_PRIMARY, DEFAULT_SECONDARY, PRIMARY_INDICES, SECONDARY_INDICES,
+  WEAPONS, weaponIndex, getWeapon, DEFAULT_PRIMARY, DEFAULT_SECONDARY, PRIMARY_INDICES, SECONDARY_INDICES,
 } from './weapons.js';
 
+// 取合法的主 / 副武器下标：id 不属于对应槽位（或无效）时回退默认武器
+function slotWeaponIndex(id, slot, fallbackId) {
+  const w = getWeapon(id);
+  return w && w.slot === slot ? weaponIndex(w.id) : weaponIndex(fallbackId);
+}
+
 // 给角色装上初始主/副武器（p.weapon / p.ammo 始终表示当前激活槽位的武器与弹药）
-export function initLoadout(p, primaryId = DEFAULT_PRIMARY, secondaryId = DEFAULT_SECONDARY) {
-  const pi = weaponIndex(primaryId, weaponIndex(DEFAULT_PRIMARY));
-  const si = weaponIndex(secondaryId, weaponIndex(DEFAULT_SECONDARY));
+// slot 可指定初始激活槽位 'primary' | 'secondary'（沿用上次使用的槽位）
+export function initLoadout(p, primaryId = DEFAULT_PRIMARY, secondaryId = DEFAULT_SECONDARY, slot = 'primary') {
+  const pi = slotWeaponIndex(primaryId, 'primary', DEFAULT_PRIMARY);
+  const si = slotWeaponIndex(secondaryId, 'secondary', DEFAULT_SECONDARY);
   p.slots = {
     primary: { weapon: pi, ammo: WEAPONS[pi].mag },
     secondary: { weapon: si, ammo: WEAPONS[si].mag },
   };
-  p.slot = 'primary';
-  p.weapon = pi;
-  p.ammo = WEAPONS[pi].mag;
+  p.slot = slot === 'secondary' ? 'secondary' : 'primary';
+  const cur = p.slots[p.slot];
+  p.weapon = cur.weapon;
+  p.ammo = cur.ammo;
 }
 
 // 把当前激活的武器/弹药写回所在槽位（切枪前调用）

@@ -66,6 +66,9 @@ export function createMatch(world, opts = {}) {
     palette: PALETTES.hero,
     x: world.spawn.x,
     y: world.spawn.y,
+    primaryId: opts.primaryId, // 初始主武器 id（不传则默认步枪）
+    secondaryId: opts.secondaryId, // 初始副武器 id（不传则默认手枪）
+    slot: opts.slot, // 初始激活槽位 'primary' | 'secondary'
   });
   const bot = spawnEntity(match, {
     name: '人机·影',
@@ -107,7 +110,7 @@ function spawnEntity(match, o) {
     kills: 0,
     deaths: 0,
   });
-  initLoadout(p, o.primaryId, o.secondaryId);
+  initLoadout(p, o.primaryId, o.secondaryId, o.slot);
   match.players.push(p);
   return p;
 }
