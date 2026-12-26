@@ -16,6 +16,7 @@ import { createEditor } from './ui/editor.js';
 import { createMultiplayerUI, createScoreboard } from './ui/multiplayer.js';
 import { createReadmeUI } from './ui/readme.js';
 import { NetSession } from './net/session.js';
+import { VERSION, VERSION_LABEL } from './version.js';
 import * as mapstore from './ui/mapstore.js';
 
 const canvas = document.getElementById('game');
@@ -56,7 +57,7 @@ function toast(msg) {
 const SETTINGS_KEY = 'ninja.settings.v1';
 const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal' };
 const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master'];
-const DEFAULT_HUD_TAG = '原型 v1.0 · 单人 / 联机房间';
+const DEFAULT_HUD_TAG = `${VERSION_LABEL} · 单人 / 联机房间`;
 
 function clampNum(v, lo, hi, fallback) {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -138,6 +139,7 @@ const home = {
   editor: document.getElementById('home-editor'),
   settings: document.getElementById('home-settings'),
   readme: document.getElementById('home-readme'),
+  version: document.getElementById('home-version'),
   name: document.getElementById('home-name'),
   mapName: document.getElementById('home-map-name'),
   mapChange: document.getElementById('home-map-change'),
@@ -665,8 +667,16 @@ home.multi.addEventListener('click', () => {
 home.readme.addEventListener('click', () => {
   if (menu.open()) menu.hide();
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
-  readmeUI.open();
+  readmeUI.open('readme');
 });
+if (home.version) {
+  home.version.textContent = `${VERSION_LABEL} · 更新日志`;
+  home.version.addEventListener('click', () => {
+    if (menu.open()) menu.hide();
+    if (mpUI && mpUI.isOpen()) mpUI.closePanel();
+    readmeUI.open('changelog');
+  });
+}
 home.editor.addEventListener('click', () => openEditor());
 home.settings.addEventListener('click', () => menu.show('settings'));
 home.mapChange.addEventListener('click', () => openEditor());
@@ -701,6 +711,7 @@ window.__game = {
   net: netSession,
   scoreboard,
   readme: readmeUI,
+  version: VERSION_LABEL,
   get mapOpen() { return mapOpen; },
   getPlayerName,
   loadout: {

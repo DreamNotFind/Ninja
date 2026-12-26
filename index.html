@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · 原型</title>
+  <title>Ninja Arena · v1.0.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
@@ -23,7 +23,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <span>原型 v1.0</span></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.0.0 · 更新日志</button></p>
 
       <label class="home-name" for="home-name">
         <span class="home-name-label">玩家名称</span>
@@ -161,15 +161,15 @@
     </div>
   </div>
 
-  <!-- 玩法说明：读取根目录 README.md 并渲染 -->
+  <!-- 玩法说明 / 更新日志：读取根目录 README.md 或 CHANGELOG.md 并渲染 -->
   <div id="readme" hidden>
     <div class="readme-card" role="dialog" aria-modal="true" aria-label="玩法说明" tabindex="-1">
       <header class="readme-head">
         <div class="readme-title">
           <span class="dot" aria-hidden="true"></span>
           <div>
-            <b>玩法说明</b>
-            <small>操作键位 · 武器库 · 地图编辑 · 多人联机 · 常见问题</small>
+            <b id="readme-title">玩法说明</b>
+            <small id="readme-sub">操作键位 · 武器库 · 地图编辑 · 多人联机 · 常见问题</small>
           </div>
         </div>
         <button type="button" id="readme-close" class="mp-close" aria-label="关闭">×</button>
@@ -303,7 +303,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">原型 v1.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.0.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">

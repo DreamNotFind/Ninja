@@ -33,6 +33,9 @@ export function segmentRect(x0, y0, x1, y1, r) {
     if (tmin > tmax) return -1;
   }
 
+  // 仅起点贴在实体边界上、线段随即离开实体（tmax 为 0 / -0）不算相交：
+  // 否则从地面 / 墙面表面出发的射线（如爆炸范围判定）会被起点所在的实体误挡住
+  if (tmax <= 0) return -1;
   return tmin;
 }
 

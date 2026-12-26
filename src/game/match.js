@@ -533,7 +533,14 @@ function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
     const reach = ex.radius + p.width * 0.5;
     if (d >= reach) continue;
     // 爆风会被实体墙挡住（发射者自身不受遮挡限制，贴墙也能炸自己）
-    if (!isOwner && raycastSolids(x, y, cx, cy, solids)) continue;
+    if (!isOwner) {
+      // 爆心常落在命中点（地面 / 墙面边界）上，直接从爆心出发会被起点所在的实体误挡；
+      // 先朝目标挪出一丁点再求遮挡，墙体在目标前方时依然会挡住
+      const len = d || 1;
+      const ox = x + ((cx - x) / len) * 0.05;
+      const oy = y + ((cy - y) / len) * 0.05;
+      if (raycastSolids(ox, oy, cx, cy, solids)) continue;
+    }
     const k = clamp(1 - d / reach, 0, 1);
     let dmg = ex.min + (ex.damage - ex.min) * k;
     if (isOwner) dmg *= ex.selfMult ?? 0.35;

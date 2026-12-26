@@ -113,7 +113,9 @@ function renderList(items, i, indent, ordered) {
 }
 
 export function renderMarkdown(md) {
-  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  // HTML 注释不显示（CHANGELOG.md 末尾的发版模板注释就是靠这里隐藏的）
+  const src = String(md || '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const lines = src.split('\n');
   let out = '';
   let i = 0;
   while (i < lines.length) {
@@ -225,57 +227,117 @@ export function renderMarkdown(md) {
   return out;
 }
 
+// 可阅读的根目录文档：玩法说明（README.md）与更新日志（CHANGELOG.md）
+const DOCS = {
+  readme: {
+    id: 'readme',
+    file: 'README.md',
+    path: './README.md',
+    title: '玩法说明',
+    sub: '操作键位 · 武器库 · 地图编辑 · 多人联机 · 常见问题',
+    loading: '正在加载玩法说明…',
+    errorTitle: '无法读取玩法说明',
+    emptyError: 'README.md 内容为空',
+  },
+  changelog: {
+    id: 'changelog',
+    file: 'CHANGELOG.md',
+    path: './CHANGELOG.md',
+    title: '更新日志',
+    sub: '版本规则与每个版本的改动记录',
+    loading: '正在加载更新日志…',
+    errorTitle: '无法读取更新日志',
+    emptyError: 'CHANGELOG.md 内容为空',
+  },
+};
+
 export function createReadmeUI() {
   const root = document.getElementById('readme');
   const body = document.getElementById('readme-body');
   const closeBtn = document.getElementById('readme-close');
   const card = root ? root.querySelector('.readme-card') : null;
+  const titleEl = document.getElementById('readme-title');
+  const subEl = document.getElementById('readme-sub');
+  const states = {};
   let open = false;
-  let loaded = false;
-  let loading = null;
+  let current = 'readme';
 
-  function renderError(err) {
-    const detail = err && err.message ? err.message : '未知错误';
-    body.innerHTML =
-      '<div class="readme-error">' +
-      '<b>无法读取玩法说明</b>' +
-      '<p>请确认项目根目录存在 <code>README.md</code>，并通过 <code>start-server.bat</code> 或 <code>npm start</code> 打开的地址访问页面（直接双击 index.html 文件无法读取）。</p>' +
-      `<p class="readme-error-detail">${escapeHtml(detail)}</p>` +
-      '<p>也可以直接打开项目根目录的 <code>README.md</code> 文件阅读完整内容。</p>' +
-      '</div>';
+  function stateOf(id) {
+    if (!states[id]) states[id] = { loaded: false, loading: null, html: '', error: null };
+    return states[id];
   }
 
-  function load() {
-    if (loaded || !body) return Promise.resolve();
-    if (loading) return loading;
-    body.innerHTML = '<div class="readme-loading">正在加载玩法说明…</div>';
-    loading = fetch('./README.md', { cache: 'no-store' })
+  function placeholder(doc, cls, text) {
+    return `<div class="${cls}">${escapeHtml(text)}</div>`;
+  }
+
+  function renderError(err, doc) {
+    const detail = err && err.message ? err.message : '未知错误';
+    return (
+      '<div class="readme-error">' +
+      `<b>${doc.errorTitle}</b>` +
+      `<p>请确认项目根目录存在 <code>${doc.file}</code>，并通过 <code>start-server.bat</code> 或 <code>npm start</code> 打开的地址访问页面（直接双击 index.html 文件无法读取）。</p>` +
+      `<p class="readme-error-detail">${escapeHtml(detail)}</p>` +
+      `<p>也可以直接打开项目根目录的 <code>${doc.file}</code> 文件阅读完整内容。</p>` +
+      '</div>'
+    );
+  }
+
+  function paint(id) {
+    if (!open || current !== id) return;
+    const doc = DOCS[id] || DOCS.readme;
+    const st = stateOf(doc.id);
+    if (st.error) body.innerHTML = renderError(st.error, doc);
+    else if (st.html) body.innerHTML = st.html;
+  }
+
+  function load(id) {
+    const doc = DOCS[id] || DOCS.readme;
+    const st = stateOf(doc.id);
+    if (st.loaded) return Promise.resolve();
+    if (st.loading) return st.loading;
+    st.error = null;
+    st.loading = fetch(doc.path, { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.text();
       })
       .then((text) => {
-        if (!text.trim()) throw new Error('README.md 内容为空');
-        body.innerHTML = renderMarkdown(text);
-        loaded = true;
+        if (!text.trim()) throw new Error(doc.emptyError);
+        st.html = renderMarkdown(text);
+        st.loaded = true;
       })
       .catch((err) => {
-        renderError(err);
+        st.error = err;
+        st.loaded = false;
       })
-      .finally(() => {
-        loading = null;
+      .then(() => {
+        st.loading = null;
+        paint(doc.id);
       });
-    return loading;
+    return st.loading;
   }
 
-  function show() {
+  // id：'readme'（默认，玩法说明）或 'changelog'（更新日志）
+  function show(id = 'readme') {
     if (!root || !body) return;
-    if (open) return;
-    open = true;
-    root.hidden = false;
-    document.body.classList.add('readme-open');
+    const doc = DOCS[id] || DOCS.readme;
+    current = doc.id;
+    if (!open) {
+      open = true;
+      root.hidden = false;
+      document.body.classList.add('readme-open');
+    }
+    if (titleEl) titleEl.textContent = doc.title;
+    if (subEl) subEl.textContent = doc.sub;
+    if (card) card.setAttribute('aria-label', doc.title);
+    const st = stateOf(doc.id);
+    if (st.loaded && st.html) body.innerHTML = st.html;
+    else {
+      body.innerHTML = placeholder(doc, 'readme-loading', doc.loading);
+      load(doc.id);
+    }
     body.scrollTop = 0;
-    load();
     if (card) {
       try {
         card.focus({ preventScroll: true });
@@ -299,5 +361,5 @@ export function createReadmeUI() {
     });
   }
 
-  return { open: show, close: hide, isOpen: () => open };
+  return { open: show, close: hide, isOpen: () => open, current: () => current };
 }

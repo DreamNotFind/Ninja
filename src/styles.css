@@ -1159,7 +1159,25 @@ body.in-home #home { display: flex; }
   letter-spacing: 3px;
   color: rgba(200, 212, 255, 0.62);
 }
-.home-sub span { color: #ffd166; letter-spacing: 1.5px; }
+.home-sub .home-version {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 3px 10px;
+  border: 1px solid rgba(255, 209, 102, 0.3);
+  border-radius: 999px;
+  background: #221e33;
+  color: #ffd166;
+  font: 700 11.5px/1.4 inherit;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.home-sub .home-version:hover,
+.home-sub .home-version:focus-visible {
+  background: #342c4c;
+  border-color: rgba(255, 209, 102, 0.55);
+  color: #ffe9b0;
+}
 
 .home-menu { display: flex; flex-direction: column; gap: 12px; }
 .home-btn {
