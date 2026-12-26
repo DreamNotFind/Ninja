@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.0.1</title>
+  <title>Ninja Arena · v1.1.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
@@ -23,7 +23,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.0.1 · 更新日志</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.1.0 · 更新日志</button></p>
 
       <label class="home-name" for="home-name">
         <span class="home-name-label">玩家名称</span>
@@ -79,6 +79,7 @@
         <span><kbd>A</kbd><kbd>D</kbd> 移动</span>
         <span><kbd>W</kbd> 跳 / 喷气上升</span>
         <span><kbd>1</kbd><kbd>2</kbd> / <kbd>Q</kbd> 主 / 副武器</span>
+        <span><kbd>B</kbd> 选武器</span>
         <span><kbd>左键</kbd> 射击</span>
         <span><kbd>右键</kbd> 喷气</span>
         <span><kbd>C</kbd> 蹲</span>
@@ -286,15 +287,27 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- 阵亡后屏幕中央的武器列表：点击选择下一把枪 -->
+  <!-- 选枪面板：阵亡后自动弹出；存活时按 B 打开（选择在下次重生生效） -->
   <div id="death-picker" aria-hidden="true">
-    <div class="dp-panel" role="dialog" aria-label="阵亡 · 选择武器">
+    <div class="dp-panel" role="dialog" aria-label="选择武器">
       <header class="dp-head">
-        <b>已阵亡</b>
+        <b id="dp-title">已阵亡</b>
         <span id="respawn-text" class="dp-respawn">2.5 秒后重生</span>
       </header>
-      <p class="dp-sub">点击选择下一把武器，重生时携带</p>
+      <p id="dp-sub" class="dp-sub">点击选择下一把武器，重生时携带</p>
       <div id="dp-list" class="dp-list"></div>
+    </div>
+  </div>
+
+  <!-- 反作弊封禁提示：服务器检测到异常行为后封禁 10 分钟 -->
+  <div id="banned" hidden>
+    <div class="ban-card" role="alertdialog" aria-modal="true" aria-label="封禁提示">
+      <span class="ban-badge">反作弊 · 封禁 10 分钟</span>
+      <h2>已被封禁</h2>
+      <p class="ban-reason" id="ban-reason">检测到异常行为</p>
+      <p class="ban-note">服务器判定你的客户端存在异常行为（如加速发包、篡改输入数据、刷包脚本、越权操作等），封禁期间无法连接多人游戏。可以关闭提示后继续单人训练，到期后自动恢复。</p>
+      <div class="ban-timer"><span>剩余时间</span><b id="ban-remaining">10:00</b></div>
+      <button type="button" id="ban-close" class="mp-primary">知道了</button>
     </div>
   </div>
 
@@ -303,7 +316,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.0.1 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.1.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">

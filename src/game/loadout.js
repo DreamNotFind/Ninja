@@ -71,9 +71,21 @@ export function selectWeapon(match, p, index) {
   const w = WEAPONS[index];
   const slot = w.slot === 'secondary' ? 'secondary' : 'primary';
   const cur = p.slots[slot];
-  if (cur.weapon === index) return false;
+  // 阵亡时直接选择该槽位当前已装备的武器：若之前存活时预约了别的武器，这里视为取消预约
+  if (cur.weapon === index) {
+    if (!p.pending || p.pending[slot] === undefined) return false;
+    delete p.pending[slot];
+    if (!Object.keys(p.pending).length) p.pending = null;
+    if (match && match.events) match.events.push({ type: 'weaponSelect', id: p.id, weapon: w.id, slot, pending: false });
+    return true;
+  }
   cur.weapon = index;
   cur.ammo = w.mag;
+  // 阵亡时已直接换好该槽位，清掉之前存活时预约的待生效武器，避免重生时被旧预约覆盖
+  if (p.pending) {
+    delete p.pending[slot];
+    if (!Object.keys(p.pending).length) p.pending = null;
+  }
   if (p.slot === slot) {
     p.weapon = index;
     p.ammo = w.mag;
@@ -85,6 +97,42 @@ export function selectWeapon(match, p, index) {
   }
   if (match && match.events) match.events.push({ type: 'weaponSelect', id: p.id, weapon: w.id, slot });
   return true;
+}
+
+// 存活时按 B 打开选枪面板：选择不立即换枪，而是记入 p.pending，下一次重生时替换对应槽位并补满弹夹
+// 传回当前槽位对应的枪会取消该槽位的预约；返回是否改变了预约
+export function queueWeaponSelect(match, p, index) {
+  if (!p || !p.alive || !p.slots) return false;
+  if (!Number.isInteger(index) || index < 0 || index >= WEAPONS.length) return false;
+  const w = WEAPONS[index];
+  const slot = w.slot === 'secondary' ? 'secondary' : 'primary';
+  const cur = p.slots[slot].weapon;
+  const prev = p.pending ? p.pending[slot] : undefined;
+  const next = index === cur ? undefined : index;
+  if (prev === next) return false;
+  if (!p.pending) p.pending = {};
+  if (next === undefined) delete p.pending[slot];
+  else p.pending[slot] = next;
+  if (!Object.keys(p.pending).length) p.pending = null;
+  if (match && match.events) match.events.push({ type: 'weaponSelect', id: p.id, weapon: w.id, slot, pending: true });
+  return true;
+}
+
+// 重生时把存活期间预约的待生效武器写进主 / 副槽位，然后清空预约
+export function applyPendingLoadout(p) {
+  if (!p || !p.pending || !p.slots) return false;
+  let changed = false;
+  for (const slot of ['primary', 'secondary']) {
+    const idx = p.pending[slot];
+    if (!Number.isInteger(idx) || !WEAPONS[idx]) continue;
+    if ((WEAPONS[idx].slot === 'secondary' ? 'secondary' : 'primary') !== slot) continue;
+    if (p.slots[slot].weapon !== idx) {
+      p.slots[slot].weapon = idx;
+      changed = true;
+    }
+  }
+  p.pending = null;
+  return changed;
 }
 
 // 重生时把两个槽位的弹药都补满，并让 p.weapon / p.ammo 对齐当前槽位

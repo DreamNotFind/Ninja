@@ -31,6 +31,9 @@ export class NetSession {
     this._pingSeq = 0;
     this._pingSent = new Map();
     this._connected = false;
+    this._banned = false; // 收到服务器封禁通知后置位，关闭连接时不再弹普通断线提示
+    this._banMsg = '';
+    this.ban = null; // 最近一次封禁信息（剩余毫秒 / 原因）
     // 远端玩家插值：保存最近若干条快照的 tick 与各玩家坐标，显示时钟固定落后最新快照约 2 tick
     this.snapHistory = [];
     this.latestTk = 0;
@@ -66,6 +69,7 @@ export class NetSession {
       if (this.state !== 'playing') this.state = 'browsing';
     });
     c.on('pong', (msg) => this._handlePong(msg));
+    c.on('banned', (msg) => this._handleBanned(msg));
     c.on('error', (msg) => {
       if (this.cb.onError) this.cb.onError(msg && msg.msg ? msg.msg : '服务器返回了错误');
     });
@@ -80,6 +84,11 @@ export class NetSession {
     } catch (err) {
       this.state = 'idle';
       throw new Error('无法连接服务器：请确认已通过 start-server.bat / node server/start.mjs 启动服务器');
+    }
+    if (this._banned) {
+      // 连接被反作弊封禁拒绝：交给 onBanned 展示封禁提示
+      this.state = 'idle';
+      throw new Error(this._banMsg || '已被封禁');
     }
     this._startPing();
     this.state = 'browsing';
@@ -118,8 +127,30 @@ export class NetSession {
     this.cb.onPing && this.cb.onPing(this.selfPing);
   }
 
+  // 服务器反作弊封禁通知：{ reason, remaining, duration, rule }
+  _handleBanned(msg) {
+    const remaining = Math.max(0, Math.round(Number(msg && msg.remaining) || 0));
+    const duration = Math.max(remaining, Math.round(Number(msg && msg.duration) || 10 * 60 * 1000));
+    const reason = (msg && msg.reason) || '异常行为';
+    this.ban = {
+      rule: (msg && msg.rule) || '',
+      reason,
+      remaining,
+      duration,
+      until: Date.now() + remaining,
+    };
+    this._banned = true;
+    this._banMsg = `已被封禁：${reason}`;
+    this._stopPing();
+    if (this._banned) this.state = 'idle';
+    this.cb.onBanned && this.cb.onBanned(this.ban);
+  }
+
   _handleClose() {
     const wasPlaying = this.state === 'playing';
+    const wasBanned = this._banned;
+    this._banned = false;
+    this._banMsg = '';
     this._connected = false;
     this._stopPing();
     this.state = 'idle';
@@ -135,6 +166,7 @@ export class NetSession {
     this.pings = {};
     this._resetInterp();
     this.cb.onConnection && this.cb.onConnection(false);
+    if (wasBanned) return; // 封禁提示已由 onBanned 展示，不再当作普通掉线
     if (wasPlaying) this.cb.onDisconnect && this.cb.onDisconnect('与服务器的连接已断开');
     else this.cb.onClosed && this.cb.onClosed();
   }
@@ -346,7 +378,7 @@ export class NetSession {
     updateCosmetic(match, dt);
   }
 
-  // 阵亡选枪（由选枪面板点击调用；服务器校验存活状态后生效）
+  // 选枪请求（由选枪面板点击调用）：阵亡时立即替换槽位，存活时服务器记为下次重生的待生效武器
   selectWeapon(index) {
     if (this.state === 'playing' && this.client && this.client.isOpen()) {
       this.client.send({ t: 'select', index });

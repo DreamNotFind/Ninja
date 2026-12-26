@@ -7,12 +7,12 @@ import { WEAPONS } from './weapons.js';
 import { raycastSolids, raycastPlayers } from './combat.js';
 import { createBotState, updateBot, getBotSkill, DEFAULT_BOT_SKILL } from './bot.js';
 import {
-  initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, switchSlot, swapSlot,
+  initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, applyPendingLoadout,
 } from './loadout.js';
 import { paletteForTheme, TEAM_RED } from './themes.js';
 
-// 主 / 副武器切换与阵亡选枪（实现见 loadout.js），main.js 从这里引用
-export { selectWeapon, switchSlot, swapSlot };
+// 主 / 副武器切换、阵亡选枪与存活时预约下次重生武器（实现见 loadout.js），main.js / 服务器从这里引用
+export { selectWeapon, queueWeaponSelect, switchSlot, swapSlot };
 
 // 角色配色：单机主角（红主题）与人机（琥珀主题）；联机由 themes.js 按玩家主题色生成
 const PALETTES = {
@@ -821,8 +821,9 @@ function respawnPlayer(match, p) {
   p.respawn = 0;
   p.regenning = false;
   p.hpRegenDelay = 0;
-  // 人机重生时随机换一把主武器 + 一把副武器；真人玩家保留阵亡期间选好的主/副武器（当前槽位也保留）
+  // 人机重生时随机换一把主武器 + 一把副武器；真人玩家应用阵亡期间选择的武器与存活时按 B 预约的待生效武器（当前槽位也保留）
   if (p.isBot) randomizeBotLoadout(p);
+  else applyPendingLoadout(p);
   refillSlots(p);
   p.reloadT = 0;
   p.nextFire = 0.25;

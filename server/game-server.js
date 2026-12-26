@@ -11,8 +11,11 @@ export function createGameServer(root = ROOT) {
 
   server.on('upgrade', (req, socket, head) => {
     let pathname = '/';
+    let cid = '';
     try {
-      pathname = new URL(req.url, 'http://localhost').pathname;
+      const u = new URL(req.url, 'http://localhost');
+      pathname = u.pathname;
+      cid = u.searchParams.get('cid') || '';
     } catch {
       /* 忽略非法 URL */
     }
@@ -38,6 +41,7 @@ export function createGameServer(root = ROOT) {
     socket.setNoDelay(true);
     socket.setTimeout?.(0);
     const conn = new WsConn(socket, head);
+    conn.cid = cid;
     hub.attach(conn);
   });
 

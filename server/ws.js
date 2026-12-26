@@ -36,6 +36,8 @@ export class WsConn {
     this.open = true;
     this.closed = false;
     this.lastPong = Date.now();
+    this.ip = socket.remoteAddress || '';
+    this.cid = ''; // 客户端在连接 URL 里带的持久化标识（反作弊封禁用）
     this.onmessage = null; // (text: string) => void
     this.onclose = null; // () => void
 

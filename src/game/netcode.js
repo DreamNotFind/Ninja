@@ -71,6 +71,7 @@ export function packPlayer(p) {
     mf: r2(p.muzzleFlash), rc: r2(p.recoil), hf: r2(p.hitFlash), rg: p.regenning ? 1 : 0,
     w: p.weapon, am: p.ammo, rl: r2(p.reloadT), sl: p.slot === 'secondary' ? 1 : 0,
     s0: [s0.weapon, s0.ammo], s1: [s1.weapon, s1.ammo],
+    pq: p.pending ? [Number.isInteger(p.pending.primary) ? p.pending.primary : -1, Number.isInteger(p.pending.secondary) ? p.pending.secondary : -1] : undefined,
     k: p.kills, d: p.deaths, sq: p.lastSeq || 0,
   };
 }
@@ -123,6 +124,13 @@ export function applyPlayerSnap(p, s) {
     primary: { weapon: s.s0[0], ammo: s.s0[1] },
     secondary: { weapon: s.s1[0], ammo: s.s1[1] },
   };
+  if (Array.isArray(s.pq) && (s.pq[0] >= 0 || s.pq[1] >= 0)) {
+    p.pending = {};
+    if (s.pq[0] >= 0) p.pending.primary = s.pq[0];
+    if (s.pq[1] >= 0) p.pending.secondary = s.pq[1];
+  } else {
+    p.pending = null;
+  }
   p.kills = s.k;
   p.deaths = s.d;
   p.lastSeq = s.sq;

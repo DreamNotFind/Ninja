@@ -1,12 +1,34 @@
 // 浏览器 WebSocket 封装：连接 / 消息分发 / 延迟探测
 // 服务器地址默认与页面同源（/ws），本地一键启动脚本会把静态页面与 WebSocket 放在同一个端口。
+const CID_KEY = 'ninja.cid.v1';
+
+// 客户端标识：本机浏览器持久化的 16 位十六进制串，随连接 URL 上报，服务器按它封禁（清掉本地存储才会换新标识）
+export function getClientId() {
+  const make = () => {
+    const bytes = new Uint8Array(8);
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
+  };
+  try {
+    const saved = localStorage.getItem(CID_KEY);
+    if (/^[a-f0-9]{16}$/.test(saved || '')) return saved;
+    const cid = make();
+    localStorage.setItem(CID_KEY, cid);
+    return cid;
+  } catch {
+    return make();
+  }
+}
+
 export function defaultServerUrl() {
+  const cid = encodeURIComponent(getClientId());
   const loc = window.location;
   if (loc.protocol === 'http:' || loc.protocol === 'https:') {
-    return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/ws`;
+    return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/ws?cid=${cid}`;
   }
   // 直接双击打开本地文件时兜底连本机默认端口（正常请用 start-server.bat / npm start 启动）
-  return 'ws://localhost:5173/ws';
+  return `ws://localhost:5173/ws?cid=${cid}`;
 }
 
 export class NetClient {

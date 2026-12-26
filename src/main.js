@@ -3,7 +3,7 @@ import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
-import { createMatch, updateMatch, selectWeapon, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
+import { createMatch, updateMatch, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
 import { WEAPONS, getWeapon, weaponIndex, DEFAULT_PRIMARY, DEFAULT_SECONDARY } from './game/weapons.js';
 import { PHYS, getShoulderPoint } from './game/player.js';
 import { normalizeMapDef } from './game/mapdef.js';
@@ -37,6 +37,7 @@ let mode = 'home'; // 'home' 主页 | 'play' 对局 | 'editor' 地图编辑器
 let netMode = false; // 当前对局是否为联机房间
 let netCamSnapped = false;
 let netSlotClick = null;
+let pickerOpen = false; // 存活时按 B 打开的选枪面板（选中的武器记入待生效，下一次重生生效）
 let netSession = null;
 let mpUI = null;
 const scoreboard = createScoreboard();
@@ -51,6 +52,62 @@ function toast(msg) {
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+}
+
+// ---------- 反作弊封禁提示 ----------
+// 服务器检测到异常行为会封禁 10 分钟并下发 { reason, remaining, duration }；这里展示原因与倒计时
+const banEl = document.getElementById('banned');
+const banReasonEl = document.getElementById('ban-reason');
+const banRemainEl = document.getElementById('ban-remaining');
+const banCloseBtn = document.getElementById('ban-close');
+let banState = null; // { until, reason, rule } 到期时间按本机时钟计算
+let banTimer = 0;
+
+function formatBanTime(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function tickBan() {
+  if (!banState) return;
+  const left = banState.until - Date.now();
+  if (left <= 0) {
+    banState = null;
+    if (banTimer) clearInterval(banTimer);
+    banTimer = 0;
+    if (banEl) banEl.hidden = true;
+    toast('封禁已解除，可以重新进入多人游戏');
+    return;
+  }
+  if (banRemainEl) banRemainEl.textContent = formatBanTime(left);
+}
+
+function showBan(info) {
+  if (!banEl || !info) return;
+  const remaining = Math.max(0, Math.round(Number(info.remaining) || 0));
+  banState = { until: Date.now() + remaining, reason: info.reason || '异常行为', rule: info.rule || '' };
+  if (banReasonEl) banReasonEl.textContent = banState.reason;
+  if (banRemainEl) banRemainEl.textContent = formatBanTime(remaining);
+  banEl.hidden = false;
+  if (banTimer) clearInterval(banTimer);
+  banTimer = setInterval(tickBan, 250);
+  tickBan();
+}
+
+if (banCloseBtn) {
+  banCloseBtn.addEventListener('click', () => {
+    if (banEl) banEl.hidden = true;
+    banCloseBtn.blur();
+  });
+}
+
+// 服务器封禁（对局中 / 大厅 / 连接时）：回到主页并显示封禁提示与倒计时
+function handleBanned(info) {
+  pickerOpen = false;
+  goHome();
+  showBan(info);
 }
 
 // ---------- 设置（本地持久化） ----------
@@ -195,9 +252,16 @@ function loadSavedLoadout() {
 function saveLoadout() {
   if (!local || !local.slots) return;
   try {
+    const pend = local.pending || null;
+    const pick = (slot, fallback) => {
+      const idx = pend ? pend[slot] : undefined;
+      const w = Number.isInteger(idx) ? WEAPONS[idx] : null;
+      const ok = w && (w.slot === 'secondary' ? 'secondary' : 'primary') === slot;
+      return (ok ? w : WEAPONS[fallback]).id;
+    };
     localStorage.setItem(LOADOUT_KEY, JSON.stringify({
-      primary: WEAPONS[local.slots.primary.weapon].id,
-      secondary: WEAPONS[local.slots.secondary.weapon].id,
+      primary: pick('primary', local.slots.primary.weapon),
+      secondary: pick('secondary', local.slots.secondary.weapon),
       slot: local.slot,
     }));
   } catch {
@@ -235,10 +299,15 @@ const deathPicker = createDeathPicker({
   onPick: (index) => {
     if (!match || !local) return;
     if (netMode) {
+      // 服务器裁决：阵亡时立即换枪；存活时记为下次重生的待生效武器
       if (netSession) netSession.selectWeapon(index);
       return;
     }
-    if (selectWeapon(match, local, index)) saveLoadout();
+    if (!local.alive) {
+      if (selectWeapon(match, local, index)) saveLoadout();
+    } else if (queueWeaponSelect(match, local, index)) {
+      saveLoadout();
+    }
   },
 });
 
@@ -263,6 +332,7 @@ netSession = new NetSession({
     if (mpUI) mpUI.onError(msg);
     else toast(msg);
   },
+  onBanned: (info) => handleBanned(info),
   onConnection: (ok) => {
     if (mpUI) mpUI.onConnection(ok);
   },
@@ -420,7 +490,7 @@ function syncHud() {
   }
 
   // 阵亡倒计时与中央武器列表
-  deathPicker.update(local);
+  deathPicker.update(local, pickerOpen);
 
   // 受伤红屏
   ui.flash.style.opacity = local.alive ? String(Math.min(0.9, (local.hitFlash / HIT_FLASH_TIME) * 0.9)) : '0';
@@ -477,8 +547,8 @@ function setMapOpen(v) {
 
 // ---------- 视口 ----------
 // 视角宽高以"世界单位"计，scale 为 CSS 像素/世界单位
-const VIEW_MIN_W = 1360; // 最窄视野宽度（世界单位）
-const VIEW_MIN_H = 880; // 最扁视野高度（世界单位）
+const VIEW_MIN_W = 1680; // 最窄视野宽度（世界单位，16:9 屏幕约 1680×945）
+const VIEW_MIN_H = 1050; // 最扁视野高度（世界单位）
 const view = { cssW: 1280, cssH: 720, dpr: 1, scale: 1, viewW: 1280, viewH: 720 };
 
 function resize() {
@@ -512,6 +582,7 @@ function exitNetMode() {
   netMode = false;
   netCamSnapped = false;
   netSlotClick = null;
+  pickerOpen = false;
   scoreboard.hide();
   if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
   if (ui.hudTag) ui.hudTag.textContent = DEFAULT_HUD_TAG;
@@ -527,6 +598,7 @@ function goHome() {
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   if (readmeUI.isOpen()) readmeUI.close();
   mode = 'home';
+  pickerOpen = false;
   setMapOpen(false);
   document.body.classList.remove('in-editor', 'menu-open');
   document.body.classList.add('in-home');
@@ -600,6 +672,7 @@ function startGame(def) {
   if (editor.isOpen()) editor.close();
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   if (readmeUI.isOpen()) readmeUI.close();
+  pickerOpen = false;
   const safe = normalizeMapDef(def || mapstore.getCurrentDef());
   createSession(safe);
   mode = 'play';
@@ -624,7 +697,8 @@ function enterNetGame() {
   camera = new Camera(world.w, world.h);
   camera.lookFactor = settings.lookFactor;
   camera.followRate = settings.followRate;
-  exitNetMode(); // 先清掉旧状态（分数缓存 / 面板等），再设置联机标记
+  exitNetMode(); // 先清掉旧状态（分数缓存 / 面板 / 选枪面板等），再设置联机标记
+  pickerOpen = false;
   netMode = true;
   netCamSnapped = false;
   netSlotClick = null;
@@ -713,6 +787,9 @@ window.__game = {
   readme: readmeUI,
   version: VERSION_LABEL,
   get mapOpen() { return mapOpen; },
+  get pickerOpen() { return pickerOpen; },
+  get ban() { return banState; },
+  showBan,
   getPlayerName,
   loadout: {
     switchSlot: (slot) => {
@@ -748,7 +825,10 @@ window.__game = {
 
 // ---------- 联机对局固定步长更新 ----------
 function updateNetPlay(dt) {
-  if (input.consumeAction('menu')) menu.toggle();
+  if (input.consumeAction('menu')) {
+    if (pickerOpen) pickerOpen = false;
+    else menu.toggle();
+  }
   const menuOpen = menu.open();
 
   // 快照首次到达 / 本地玩家被重建 / 中途加入：跟随会话的本地玩家引用
@@ -761,6 +841,7 @@ function updateNetPlay(dt) {
   const swapPressed = input.consumeAction('swap');
   const primaryPressed = input.consumeAction('primary');
   const secondaryPressed = input.consumeAction('secondary');
+  const pickerPressed = input.consumeAction('picker');
   let slotCmd = swapPressed ? 'swap' : primaryPressed ? 'primary' : secondaryPressed ? 'secondary' : null;
   if (netSlotClick) {
     slotCmd = netSlotClick;
@@ -773,8 +854,11 @@ function updateNetPlay(dt) {
   }
 
   const alive = local.alive;
-  const canAct = alive && !menuOpen;
-  setMapOpen(!menuOpen && alive && input.actionDown('map'));
+  if (!alive || menuOpen) pickerOpen = false;
+  else if (pickerPressed) pickerOpen = !pickerOpen;
+  // 选枪面板打开时与阵亡 / 菜单一样发送中立输入：角色停下、不开火，但服务器时间照常推进
+  const canAct = alive && !menuOpen && !pickerOpen;
+  setMapOpen(!menuOpen && !pickerOpen && alive && input.actionDown('map'));
 
   let ctl;
   if (canAct) {
@@ -835,8 +919,8 @@ function updateNetPlay(dt) {
   // 表现层：远端玩家平滑、子弹外推、粒子 / 飘字 / 冲击波 / 尾焰
   netSession.stepVisual(dt);
 
-  // 阵亡时收起地图，让中央武器列表不被遮挡
-  if (!local.alive) setMapOpen(false);
+  // 阵亡 / 选枪面板打开时收起地图，让中央武器列表不被遮挡
+  if (!local.alive || pickerOpen) setMapOpen(false);
 
   // 首次进入 / 重生瞬间镜头直接回到角色位置
   if (local.alive) {
@@ -863,6 +947,7 @@ startLoop({
       input.consumeAction('primary');
       input.consumeAction('secondary');
       input.consumeAction('swap');
+      input.consumeAction('picker');
       return;
     }
     if (mode === 'home') {
@@ -878,6 +963,7 @@ startLoop({
       input.consumeAction('primary');
       input.consumeAction('secondary');
       input.consumeAction('swap');
+      input.consumeAction('picker');
       return;
     }
 
@@ -888,11 +974,14 @@ startLoop({
     }
 
     // ---- 以下为单人对局 ----
-    // 全局按键：菜单开关（菜单打开时暂停对局）
-    if (input.consumeAction('menu')) menu.toggle();
+    // 全局按键：菜单开关（菜单打开时暂停对局）；选枪面板打开时 Esc 先关闭选枪面板
+    if (input.consumeAction('menu')) {
+      if (pickerOpen) pickerOpen = false;
+      else menu.toggle();
+    }
 
     if (menu.open()) {
-      // 暂停期间丢弃游戏输入边沿，避免关闭菜单后补按；地图也让位给菜单
+      // 暂停期间丢弃游戏输入边沿，避免关闭菜单后补按；地图与选枪面板也让位给菜单
       input.consumeJump();
       input.consumeClick();
       input.consumeAction('reload');
@@ -900,6 +989,8 @@ startLoop({
       input.consumeAction('primary');
       input.consumeAction('secondary');
       input.consumeAction('swap');
+      input.consumeAction('picker');
+      pickerOpen = false;
       setMapOpen(false);
       return;
     }
@@ -907,8 +998,13 @@ startLoop({
 
     simTime += dt;
 
-    // 地图：按住地图键显示，松开就收起（阵亡时也收起）
-    setMapOpen(input.actionDown('map') && local.alive);
+    // B：存活时开关选枪面板；阵亡时面板自动显示，不保留存活时的开关状态
+    const pickerPressed = input.consumeAction('picker');
+    if (!local.alive) pickerOpen = false;
+    else if (pickerPressed) pickerOpen = !pickerOpen;
+
+    // 地图：按住地图键显示，松开就收起（阵亡或选枪面板打开时也收起）
+    setMapOpen(input.actionDown('map') && local.alive && !pickerOpen);
 
     const jumpPressed = input.consumeJump();
     const clicked = input.consumeClick();
@@ -917,7 +1013,8 @@ startLoop({
     const swapPressed = input.consumeAction('swap');
     const primaryPressed = input.consumeAction('primary');
     const secondaryPressed = input.consumeAction('secondary');
-    const slotCmd = !local.alive
+    const act = !pickerOpen; // 选枪面板打开时角色停止行动（移动 / 开火 / 切换槽位都不生效）
+    const slotCmd = !local.alive || !act
       ? null
       : swapPressed
         ? 'swap'
@@ -931,17 +1028,17 @@ startLoop({
     const mouseWorld = camera.screenToWorld(input.mouseX, input.mouseY, view);
 
     updateMatch(match, dt, {
-      left: input.left,
-      right: input.right,
-      jumpHeld: input.jumpHeld,
-      jumpPressed: jumpPressed && local.alive,
-      crouch: input.crouch,
-      prone: input.prone,
-      jet: input.mouseRight && local.alive,
-      reloadPressed: reloadPressed && local.alive,
+      left: act && input.left,
+      right: act && input.right,
+      jumpHeld: act && input.jumpHeld,
+      jumpPressed: act && jumpPressed && local.alive,
+      crouch: act && input.crouch,
+      prone: act && input.prone,
+      jet: act && input.mouseRight && local.alive,
+      reloadPressed: act && reloadPressed && local.alive,
       aim: mouseWorld,
-      trigger: input.mouseDown,
-      triggerPressed: clicked,
+      trigger: act && input.mouseDown,
+      triggerPressed: act && clicked,
       slot: slotCmd,
     });
 
@@ -956,8 +1053,8 @@ startLoop({
       }
     }
 
-    // 阵亡时收起地图，让中央武器列表不被遮挡
-    if (!local.alive && mapOpen) setMapOpen(false);
+    // 阵亡 / 选枪面板打开时收起地图，让中央武器列表不被遮挡
+    if ((!local.alive || pickerOpen) && mapOpen) setMapOpen(false);
 
     // 重生瞬间镜头直接回到人物位置
     if (local.alive && !wasAlive) camera.snap(local);

@@ -2,16 +2,24 @@
 // 所有玩家的移动、开火、命中、伤害、击杀、重生都在这里按 60Hz 固定步长推进，客户端只发送输入并渲染快照。
 import { createWorld } from '../src/game/world.js';
 import { normalizeMapDef, NAME_MAX } from '../src/game/mapdef.js';
-import { createNetMatch, addNetPlayer, removeNetPlayer, updateMatch, selectWeapon } from '../src/game/match.js';
+import { createNetMatch, addNetPlayer, removeNetPlayer, updateMatch, selectWeapon, queueWeaponSelect } from '../src/game/match.js';
+import { WEAPONS } from '../src/game/weapons.js';
 import { assignPlayerTheme, normalizeMode, GAME_MODES, MIN_ROOM_PLAYERS, MAX_ROOM_PLAYERS } from '../src/game/themes.js';
 import {
   packPlayer, packBullet, INPUT_STEP, SNAPSHOT_EVERY, SLOT_CMD, slotCmdFromKeys,
 } from '../src/game/netcode.js';
+import { createAntiCheat, normalizeIp, normalizeCid } from './anticheat.js';
 
 const MAX_ROOMS = 60;
 const MAX_PENDING_EVENTS = 140;
 const MAX_BUFFERED = 700 * 1024; // 发送缓冲超过它时跳过一次快照
 const MAX_INPUT_QUEUE = 8; // 每个玩家最多缓存的输入帧数（约 133ms），超出时丢弃最旧的
+const MAX_MSG_PER_SEC = 100; // 每条连接每秒消息上限（正常约 60~62 条：输入 + ping / stat）
+const MAX_INPUTS_PER_SEC = 80; // 每个玩家每秒输入上限（正常 60 帧；明显超发视为加速）
+const MAX_ROOM_OPS = 20; // 10 秒内创建 / 加入 / 离开房间的操作上限
+const ROOM_OP_WINDOW_MS = 10000;
+const MAX_INPUT_KEYS = 0xfff; // 合法输入位：位 0..9 动作 + 位 10..11 槽位命令
+const MAX_AIM = 16; // 正常瞄准角来自 atan2（±π）；超出 ±16 视为篡改
 
 // 参与持续状态的输入位（边沿位单独处理）
 const HELD_MASK =
@@ -79,7 +87,8 @@ function ctlFromInput(inp) {
   };
 }
 
-export function createHub() {
+export function createHub(opts = {}) {
+  const anti = createAntiCheat(opts); // 封禁时长 / 阈值 / 时钟可注入（测试用假时钟验证 10 分钟解封）
   /** @type {Map<string, any>} */
   const rooms = new Map();
   const conns = new Set();
@@ -231,6 +240,7 @@ export function createHub() {
       // 输入按帧排队：客户端每个固定步长发一帧，服务器每个 tick 消费一帧，
       // 队列为空时该玩家本 tick 保持静止（不推进物理），与客户端「这一帧没有固定步长就没有预测」完全一致
       queue: [],
+      seenSeq: 0, // 已接收的最大输入序号：必须逐帧 +1，用于发现重放 / 跳号 / 加速
     };
     room.members.set(state.id, member);
     state.room = room;
@@ -278,13 +288,18 @@ export function createHub() {
   }
 
   function handleStart(state) {
+    if (state.banned) return;
     const room = state.room;
     if (!room) return err(state.conn, '你还没有加入房间');
-    if (room.hostConnId !== state.id) return err(state.conn, '只有房主可以开始游戏');
+    if (room.hostConnId !== state.id) {
+      if (!enforce(state, 'unauthorized')) err(state.conn, '只有房主可以开始游戏');
+      return;
+    }
     if (room.state !== 'waiting') return;
     room.match = createNetMatch(room.world, { mode: room.mode });
     for (const m of room.members.values()) {
       m.queue.length = 0;
+      m.seenSeq = 0; // 开局时客户端输入序号归零，从 1 重新开始
       addNetPlayer(room.match, {
         id: m.pid,
         name: m.name,
@@ -309,26 +324,80 @@ export function createHub() {
     broadcastSnapshot(room);
   }
 
+  // 校验并排队一条输入：异常数据包 / 序号不连续 / 超频 / 队列堆积都会计入反作弊违规
   function handleInput(state, msg) {
+    if (state.banned) return;
     const room = state.room;
     if (!room || room.state !== 'playing' || !room.match) return;
     const member = room.members.get(state.id);
     if (!member) return;
+
+    const t = anti.now();
+    if (t - state.inputWinStart >= 1000) {
+      state.inputWinStart = t;
+      state.inputCount = 0;
+    }
+    state.inputCount++;
+    if (state.inputCount > MAX_INPUTS_PER_SEC) {
+      enforce(state, 'inputFlood');
+      if (state.banned) return;
+    }
+
+    const keys = msg.keys;
+    const aim = msg.aim;
+    const seq = msg.seq;
+    if (!Number.isInteger(seq) || seq < 1) {
+      enforce(state, 'badSeq');
+      return;
+    }
+    if (seq <= member.seenSeq) {
+      // 重复 / 回退的序号：重放旧输入或脚本伪造
+      enforce(state, 'badSeq');
+      return;
+    }
+    if (seq !== member.seenSeq + 1) {
+      // 跳号：记违规并丢弃这一帧，同时把已见序号推进到该值，避免之后连续误判
+      member.seenSeq = seq;
+      enforce(state, 'badSeq');
+      return;
+    }
+    member.seenSeq = seq;
+    if (!Number.isInteger(keys) || keys < 0 || (keys & ~MAX_INPUT_KEYS) !== 0) {
+      enforce(state, 'badKeys');
+      return;
+    }
+    if (typeof aim !== 'number' || !Number.isFinite(aim) || Math.abs(aim) > MAX_AIM) {
+      enforce(state, 'badAim');
+      return;
+    }
+    if (member.queue.length >= MAX_INPUT_QUEUE) {
+      // 服务器一帧消费一条，队列塞满说明客户端发得比 60Hz 还快（加速外挂 / 脚本刷帧）
+      member.queue.shift();
+      member.queue.push(inputFromMsg(msg));
+      enforce(state, 'inputOverflow', 0.5);
+      return;
+    }
     member.queue.push(inputFromMsg(msg));
-    if (member.queue.length > MAX_INPUT_QUEUE) member.queue.splice(0, member.queue.length - MAX_INPUT_QUEUE);
   }
 
   function handleSelect(state, msg) {
+    if (state.banned) return;
     const room = state.room;
     if (!room || room.state !== 'playing' || !room.match) return;
     const member = room.members.get(state.id);
     if (!member) return;
     const p = room.match.players.find((q) => q.id === member.pid);
     if (!p) return;
-    const idx = Number.isInteger(msg.index) ? msg.index : -1;
-    // selectWeapon 会把事件推到 match.events；必须在下一帧 updateMatch 清空前及时收集
+    const idx = msg.index;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= WEAPONS.length) {
+      enforce(state, 'badSelect');
+      return;
+    }
     room.match.events.length = 0;
-    if (selectWeapon(room.match, p, idx)) {
+    // 存活时：记入待生效预约，下一次重生才替换对应槽位；阵亡时：立即替换该槽位
+    // 两个函数都会把事件推到 match.events；必须在下一帧 updateMatch 清空前及时收集
+    const ok = p.alive ? queueWeaponSelect(room.match, p, idx) : selectWeapon(room.match, p, idx);
+    if (ok) {
       pushEvents(room, room.match.events);
       room.match.events.length = 0;
     }
@@ -377,25 +446,93 @@ export function createHub() {
     if (room.tick % SNAPSHOT_EVERY === 0) broadcastSnapshot(room);
   }
 
+  function banPayload(info) {
+    return {
+      t: 'banned',
+      code: 'banned',
+      rule: info.rule,
+      reason: info.reason,
+      until: info.until,
+      remaining: info.remaining,
+      duration: anti.banMs,
+    };
+  }
+
+  // 记一次违规；累计到阈值就把同一标识的所有连接一起封禁 10 分钟（发送 banned 后断开）
+  function enforce(state, rule, weight = 1) {
+    if (!state || state.banned) return false;
+    const res = anti.strike(state.key, rule, weight);
+    if (!res || !res.banned) return false;
+    const text = JSON.stringify(banPayload(res));
+    let hit = false;
+    for (const s of [...conns]) {
+      if (s.key !== state.key) continue;
+      hit = true;
+      s.banned = true;
+      try { s.conn.send(text); } catch { /* 忽略 */ }
+      leaveRoom(s);
+      conns.delete(s);
+      try { s.conn.close?.(4003, 'banned'); } catch { /* 忽略 */ }
+    }
+    if (!hit) {
+      state.banned = true;
+      try { state.conn.send(text); } catch { /* 忽略 */ }
+      leaveRoom(state);
+      try { state.conn.close?.(4003, 'banned'); } catch { /* 忽略 */ }
+    }
+    return true;
+  }
+
+  // 房间操作限频：10 秒内创建 / 加入 / 离开超过上限记违规（拦截刷房间脚本）
+  function noteRoomOp(state) {
+    const t = anti.now();
+    state.roomOps = state.roomOps.filter((x) => t - x < ROOM_OP_WINDOW_MS);
+    state.roomOps.push(t);
+    if (state.roomOps.length > MAX_ROOM_OPS) {
+      enforce(state, 'roomFlood');
+      return true;
+    }
+    return false;
+  }
+
   function handleMessage(state, text) {
+    if (state.banned) return;
+    // 每条连接的消息速率限制（正常约 60~62 条/秒；留出抖动与重连余量）
+    const now = anti.now();
+    if (now - state.msgWinStart >= 1000) {
+      state.msgWinStart = now;
+      state.msgCount = 0;
+    }
+    state.msgCount++;
+    if (state.msgCount > MAX_MSG_PER_SEC) {
+      enforce(state, 'msgFlood');
+      if (state.banned) return;
+    }
     let msg;
     try {
       msg = JSON.parse(text);
     } catch {
+      enforce(state, 'badPacket');
       return;
     }
-    if (!msg || typeof msg !== 'object') return;
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      enforce(state, 'badPacket');
+      return;
+    }
     switch (msg.t) {
       case 'list':
         send(state.conn, { t: 'rooms', rooms: roomList() });
         break;
       case 'create':
+        if (noteRoomOp(state)) return;
         handleCreate(state, msg);
         break;
       case 'join':
+        if (noteRoomOp(state)) return;
         handleJoin(state, msg);
         break;
       case 'leave':
+        if (noteRoomOp(state)) return;
         leaveRoom(state);
         send(state.conn, { t: 'left' });
         break;
@@ -421,12 +558,38 @@ export function createHub() {
         break;
       }
       default:
+        enforce(state, 'unknownType');
         break;
     }
   }
 
   function attach(conn) {
-    const state = { id: nextConnId++, conn, room: null, ping: 0, name: '' };
+    const ip = normalizeIp(conn.ip || (conn.socket && conn.socket.remoteAddress));
+    const cid = normalizeCid(conn.cid);
+    const state = {
+      id: nextConnId++,
+      conn,
+      ip,
+      cid,
+      key: cid ? `cid:${cid}` : `ip:${ip}`, // 封禁标识：优先客户端持久化标识，缺失时退回 IP
+      room: null,
+      ping: 0,
+      name: '',
+      banned: false,
+      msgWinStart: 0,
+      msgCount: 0,
+      inputWinStart: 0,
+      inputCount: 0,
+      roomOps: [],
+    };
+    // 封禁期内直接拒绝连接（并告知剩余时间与原因）
+    const active = anti.checkBan(state.key);
+    if (active) {
+      state.banned = true;
+      send(conn, banPayload(active));
+      try { conn.close?.(4003, 'banned'); } catch { /* 忽略 */ }
+      return state;
+    }
     conns.add(state);
     conn.onmessage = (text) => handleMessage(state, text);
     conn.onclose = () => {
@@ -458,6 +621,7 @@ export function createHub() {
     roomList,
     rooms,
     conns,
+    anti,
     _leaveRoom: leaveRoom,
   };
 }

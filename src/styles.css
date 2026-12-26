@@ -231,6 +231,109 @@ body.menu-open #death-picker .dp-panel { pointer-events: none; }
 }
 .dp-card.selected .dp-tag { opacity: 1; transform: scale(1); }
 
+/* 存活时按 B 打开的选枪面板：标题与提示改为黄色系；待生效的武器用黄色标记 */
+#death-picker.alive .dp-panel { border-color: rgba(255, 209, 102, 0.28); }
+#death-picker.alive .dp-head b { color: #ffd166; letter-spacing: 6px; }
+#death-picker.alive .dp-respawn {
+  color: #ffe6a8;
+  background: rgba(255, 209, 102, 0.13);
+  border-color: rgba(255, 209, 102, 0.34);
+}
+.dp-card.selected.pending {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.09);
+  box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.35), 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+.dp-card.selected.pending .dp-tag { background: #ffd166; }
+body.map-open #death-picker .dp-panel { pointer-events: none; }
+
+/* ================= 反作弊封禁提示 ================= */
+#banned {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(4, 7, 18, 0.82);
+  backdrop-filter: blur(10px);
+}
+#banned[hidden] { display: none; }
+body.readme-open #banned { z-index: 80; }
+.ban-card {
+  width: min(460px, 94vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 28px 28px 26px;
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(40, 20, 34, 0.96), rgba(10, 12, 28, 0.98));
+  border: 1px solid rgba(255, 93, 112, 0.42);
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 93, 112, 0.08) inset;
+}
+.ban-badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #ffb3bc;
+  background: rgba(255, 93, 112, 0.14);
+  border: 1px solid rgba(255, 93, 112, 0.34);
+}
+.ban-card h2 {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 8px;
+  color: #ff6b7c;
+  text-shadow: 0 4px 26px rgba(255, 60, 90, 0.35);
+}
+.ban-reason {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #ffe1e5;
+}
+.ban-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: rgba(205, 214, 255, 0.68);
+}
+.ban-timer {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 2px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(255, 93, 112, 0.12);
+  border: 1px solid rgba(255, 93, 112, 0.3);
+}
+.ban-timer span {
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: rgba(255, 194, 202, 0.78);
+}
+.ban-timer b {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  font-variant-numeric: tabular-nums;
+  color: #ffd166;
+}
+#ban-close {
+  align-self: center;
+  min-width: 150px;
+  margin-top: 4px;
+}
+
 #hud {
   position: fixed;
   inset: 0;
