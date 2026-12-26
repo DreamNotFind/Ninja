@@ -8,6 +8,7 @@ export const WEAPONS = [
     auto: true, // 按住连发
     interval: 0.11,
     damage: 9,
+    headshot: 1.5, // 爆头倍率（命中头部的伤害倍率）
     pellets: 1,
     spread: 0.045, // 弧度
     speed: 4200, // 子弹速度 px/s
@@ -26,6 +27,7 @@ export const WEAPONS = [
     auto: false,
     interval: 0.72,
     damage: 7,
+    headshot: 1.35,
     pellets: 8,
     spread: 0.17,
     speed: 3000,
@@ -44,6 +46,7 @@ export const WEAPONS = [
     auto: false,
     interval: 0.22,
     damage: 17,
+    headshot: 2,
     pellets: 1,
     spread: 0.025,
     speed: 3900,
@@ -62,6 +65,7 @@ export const WEAPONS = [
     auto: false,
     interval: 1.15,
     damage: 80,
+    headshot: 1.75, // 80 × 1.75 = 140，满血一枪爆头击杀
     pellets: 1,
     spread: 0.004,
     speed: 6500,

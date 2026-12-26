@@ -23,18 +23,30 @@ export class Camera {
     // 可在 ESC 设置面板里调整（main.js applySettings 写入）
     this.lookFactor = CAMERA.LOOK_FACTOR;
     this.followRate = CAMERA.FOLLOW_RATE;
+    this.shake = 0;
+    this.shakeT = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+  }
+
+  // 受击/击杀时的镜头震动：shake 为强度 0..1，按平方衰减，偏移量由 update 每帧算出
+  addShake(amount) {
+    this.shake = Math.min(1, Math.max(this.shake || 0, amount));
   }
 
   snap(player) {
     this.x = player.x;
     this.y = player.y - BODY_OFFSET_Y;
+    this.shake = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
   }
 
-  // 屏幕坐标（CSS 像素）-> 世界坐标
+  // 屏幕坐标（CSS 像素）-> 世界坐标（含震动偏移，保证准星和画面一致）
   screenToWorld(sx, sy, view) {
     return {
-      x: this.x + (sx - view.cssW / 2) / view.scale,
-      y: this.y + (sy - view.cssH / 2) / view.scale,
+      x: this.x + (this.shakeX || 0) + (sx - view.cssW / 2) / view.scale,
+      y: this.y + (this.shakeY || 0) + (sy - view.cssH / 2) / view.scale,
     };
   }
 
@@ -72,5 +84,12 @@ export class Camera {
     const k = damp(this.followRate, dt);
     this.x += (d.x - this.x) * k;
     this.y += (d.y - this.y) * k;
+
+    // 震动：幅度随强度平方缩放（世界单位 px），用两个不同频率的正弦当噪声，画面抖动但不改变逻辑镜头位置
+    this.shake = Math.max(0, (this.shake || 0) - dt * 4.2);
+    this.shakeT = (this.shakeT || 0) + dt;
+    const amp = this.shake * this.shake * 16;
+    this.shakeX = amp * Math.sin(this.shakeT * 97.3 + 0.7);
+    this.shakeY = amp * Math.cos(this.shakeT * 83.1);
   }
 }

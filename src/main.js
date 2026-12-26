@@ -3,7 +3,7 @@ import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
-import { createMatch, updateMatch, selectWeapon } from './game/match.js';
+import { createMatch, updateMatch, selectWeapon, HIT_FLASH_TIME } from './game/match.js';
 import { WEAPONS } from './game/weapons.js';
 import { PHYS } from './game/player.js';
 import { Renderer } from './render/renderer.js';
@@ -25,6 +25,7 @@ let mapOpen = false;
 let wasAlive = local.alive;
 
 function setMapOpen(v) {
+  if (mapOpen === v) return;
   mapOpen = v;
   document.body.classList.toggle('map-open', mapOpen);
 }
@@ -109,6 +110,8 @@ const ui = {
 };
 const gunCtx = ui.gunPreview.getContext('2d');
 let previewWeapon = -1;
+let shownKills = -1;
+let shownDeaths = -1;
 
 function drawWeaponPreview() {
   if (previewWeapon === local.weapon) return;
@@ -148,15 +151,30 @@ function syncHud() {
   ui.reloadTip.classList.toggle('show', !!tip);
   ui.reloadTip.classList.toggle('reloading', reloading);
 
-  // 战绩（右上角）
-  ui.kills.textContent = String(local.kills);
-  ui.deaths.textContent = String(local.deaths);
+  // 战绩（右上角）：数字变化时弹一下做击杀/阵亡反馈
+  if (local.kills !== shownKills) {
+    if (shownKills >= 0) popScore(ui.kills);
+    shownKills = local.kills;
+    ui.kills.textContent = String(local.kills);
+  }
+  if (local.deaths !== shownDeaths) {
+    if (shownDeaths >= 0) popScore(ui.deaths);
+    shownDeaths = local.deaths;
+    ui.deaths.textContent = String(local.deaths);
+  }
 
   // 阵亡倒计时与中央武器列表
   deathPicker.update(local);
 
   // 受伤红屏
-  ui.flash.style.opacity = local.alive ? String(Math.min(0.85, (local.hitFlash / 0.18) * 0.85)) : '0';
+  ui.flash.style.opacity = local.alive ? String(Math.min(0.9, (local.hitFlash / HIT_FLASH_TIME) * 0.9)) : '0';
+}
+
+// 重新触发右上角战绩数字的弹跳动画
+function popScore(el) {
+  el.classList.remove('pop');
+  void el.offsetWidth;
+  el.classList.add('pop');
 }
 
 // ---------- 视口 ----------
@@ -208,17 +226,19 @@ startLoop({
     if (input.consumeAction('menu')) menu.toggle();
 
     if (menu.open()) {
-      // 暂停期间丢弃游戏输入边沿，避免关闭菜单后补按
+      // 暂停期间丢弃游戏输入边沿，避免关闭菜单后补按；地图也让位给菜单
       input.consumeJump();
       input.consumeClick();
       input.consumeAction('reload');
       input.consumeAction('map');
+      setMapOpen(false);
       return;
     }
 
     simTime += dt;
 
-    if (input.consumeAction('map')) setMapOpen(!mapOpen);
+    // 地图：按住地图键显示，松开就收起（阵亡时也收起）
+    setMapOpen(input.actionDown('map') && local.alive);
 
     const jumpPressed = input.consumeJump();
     const clicked = input.consumeClick();
@@ -240,6 +260,16 @@ startLoop({
       trigger: input.mouseDown,
       triggerPressed: clicked,
     });
+
+    // 命中/击杀/受击的镜头震动（事件由对局逻辑产生）
+    for (const ev of match.events) {
+      if (ev.type === 'damage') {
+        if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
+        if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
+      } else if (ev.type === 'kill' && ev.killer === local.id) {
+        camera.addShake(0.62);
+      }
+    }
 
     // 阵亡时收起地图，让中央武器列表不被遮挡
     if (!local.alive && mapOpen) setMapOpen(false);

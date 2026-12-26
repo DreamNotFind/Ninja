@@ -34,6 +34,7 @@ export const PHYS = {
   PRONE_H: Math.round(38 * NINJA_SCALE), // 30
   WIDTH: 20,
   BOUND_MARGIN: 26,
+  TOP_MARGIN: 10, // 头顶不能飞出世界顶部
 
   // ---- 喷气背包 / 能量 ----
   ENERGY_MAX: 100,
@@ -70,6 +71,7 @@ export function createPlayer(x, y) {
     crouchK: 0, // 主动下蹲意愿 0..1
     crouchT: 0, // 实际蹲姿权重 0..1（趴下时会被压到 0）
     proneT: 0, // 趴姿权重 0..1
+    forcedLow: false, // 头顶空间不足被压着：想站也站不起来
     airBlend: 0, // 0 着地姿态 -> 1 空中姿态
     runPhase: 0, // 跑步动画相位
     coyote: 0,
@@ -122,6 +124,30 @@ export function updateAim(p, mouseWorld) {
   p.facing = Math.cos(p.aim) >= 0 ? 1 : -1;
 }
 
+// 头部命中区：碰撞盒顶部这一截算头部（站立约 22px，蹲约 14px，趴约 10px）；子弹落点在此区间内即爆头
+export const HEAD_ZONE_RATIO = 0.3;
+export function headZone(p) {
+  const top = p.y - p.height;
+  return { top, bottom: top + Math.max(10, p.height * HEAD_ZONE_RATIO) };
+}
+
+// 头顶净空：脚底到上方最近实体底面的可用高度（无遮挡返回 Infinity，至少给到趴姿高度）
+// 用于起立检测：趴/蹲着在板子下面时，空间不够就强制保持低姿态，不会顶进板子被挤到侧面
+export function ceilingRoom(p, world) {
+  const half = p.width / 2;
+  let room = Infinity;
+  for (const s of world.solids) {
+    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
+    const bottom = s.y + s.h;
+    if (bottom >= p.y - 0.5) continue; // 底面在脚底或脚下，不算头顶障碍
+    const d = p.y - bottom;
+    if (d < room) room = d;
+  }
+  const topRoom = p.y - PHYS.TOP_MARGIN; // 世界顶部边界也算遮挡
+  if (topRoom < room) room = topRoom;
+  return Math.max(PHYS.PRONE_H, room);
+}
+
 // 每帧推进玩家物理。
 // ctl: { left, right, jumpHeld, jumpPressed, crouch, prone, jet }
 // 注意：这里不读鼠标/键盘原始状态，方便之后替换成网络输入包。
@@ -135,13 +161,20 @@ export function updatePlayer(p, ctl, dt, world) {
   p.rollT = Math.max(0, p.rollT - dt);
   if (!ctl.jet) p.rollUsed = false; // 松开右键结束这次喷气，下次可再翻滚
 
-  // ---- 姿态：趴 > 蹲 > 站；碰撞盒高度平滑过渡 ----
+  // ---- 姿态：趴 > 蹲 > 站；起立/起身前先检测头顶空间，不够就继续趴/蹲 ----
+  const room = ceilingRoom(p, world);
+  const forcedProne = room < P.CROUCH_H - 0.5; // 连蹲都蹲不下：只能趴着
+  const forcedCrouch = !forcedProne && room < P.STAND_H - 0.5; // 站不起来但能蹲
   const wantProne = !!ctl.prone;
-  p.proneT = moveToward(p.proneT, wantProne ? 1 : 0, dt * 8);
-  const wantCrouch = !!ctl.crouch && !wantProne && p.onGround;
-  p.crouchK = moveToward(p.crouchK, wantCrouch ? 1 : 0, dt * 9);
+  const wantCrouch = !!ctl.crouch && p.onGround;
+  const effProne = wantProne || forcedProne;
+  const effCrouch = !effProne && (wantCrouch || forcedCrouch);
+  p.proneT = moveToward(p.proneT, effProne ? 1 : 0, dt * 8);
+  p.crouchK = moveToward(p.crouchK, effCrouch ? 1 : 0, dt * 9);
   p.crouchT = p.crouchK * (1 - p.proneT);
-  const targetH = wantProne ? P.PRONE_H : wantCrouch ? P.CROUCH_H : P.STAND_H;
+  p.forcedLow = forcedProne || forcedCrouch; // 供 HUD/调试：被头顶空间压着站不起来
+  const poseH = effProne ? P.PRONE_H : effCrouch ? P.CROUCH_H : P.STAND_H;
+  const targetH = Math.min(poseH, room); // 碰撞盒高度绝不超过头顶净空
   p.height = moveToward(p.height, targetH, 400 * dt);
 
   const wish = (ctl.right ? 1 : 0) - (ctl.left ? 1 : 0);
@@ -187,7 +220,7 @@ export function updatePlayer(p, ctl, dt, world) {
     p.vx = p.rollDirX * P.ROLL_SPEED * k;
     p.vy = p.rollDirY * P.ROLL_SPEED * k;
     skipGravity = true;
-  } else if (canJet && wantProne) {
+  } else if (canJet && effProne) {
     // 趴姿喷气：沿朝向（或按下的左右方向）主要往前飞，略带一点向上
     const dir = wish !== 0 ? wish : p.facing;
     p.vx = moveToward(p.vx, dir * P.JET_PRONE_SPEED, P.JET_PRONE_ACCEL * dt);
@@ -234,9 +267,9 @@ export function updatePlayer(p, ctl, dt, world) {
   p.jetPower += ((jetting ? 1 : 0) - p.jetPower) * damp(16, dt);
 
   // ---- 常规水平移动（没被喷气/翻滚接管时） ----
-  const horizontalHandled = p.rollT > 0 || (canJet && (wantProne || wish !== 0));
+  const horizontalHandled = p.rollT > 0 || (canJet && (effProne || wish !== 0));
   if (!horizontalHandled) {
-    const maxSpeed = wantProne ? P.PRONE_SPEED : wantCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED;
+    const maxSpeed = effProne ? P.PRONE_SPEED : effCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED;
     let rate;
     if (p.onGround) {
       if (wish !== 0) {
@@ -312,7 +345,7 @@ export function updatePlayer(p, ctl, dt, world) {
   }
 
   // 世界顶部边界：头不能飞出地图
-  const topMargin = 10;
+  const topMargin = P.TOP_MARGIN;
   if (p.y - p.height < topMargin) {
     p.y = topMargin + p.height;
     if (p.vy < 0) p.vy = 0;

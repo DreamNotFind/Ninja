@@ -53,7 +53,7 @@ export function raycastSolids(x0, y0, x1, y1, solids) {
   return best;
 }
 
-// 线段与存活玩家碰撞盒求最近命中：返回 {t, player} 或 null
+// 线段与存活玩家碰撞盒求最近命中：返回 {t, x, y, player}（x/y 为命中点，用于判定爆头/飘字位置）或 null
 export function raycastPlayers(x0, y0, x1, y1, players, excludeId) {
   let best = null;
   let bestT = Infinity;
@@ -64,7 +64,7 @@ export function raycastPlayers(x0, y0, x1, y1, players, excludeId) {
     const t = segmentRect(x0, y0, x1, y1, box);
     if (t >= 0 && t < bestT) {
       bestT = t;
-      best = { t, player: p };
+      best = { t, x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, player: p };
     }
   }
   return best;

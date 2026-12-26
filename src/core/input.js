@@ -6,7 +6,7 @@ export const ACTIONS = [
   { id: 'crouch', label: '下蹲' },
   { id: 'prone', label: '趴下' },
   { id: 'reload', label: '换弹' },
-  { id: 'map', label: '地图' },
+  { id: 'map', label: '地图（按住显示）' },
   { id: 'menu', label: '菜单' },
 ];
 

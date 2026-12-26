@@ -1,6 +1,6 @@
 // 对局逻辑：玩家/人机的生命周期、开火、弹药与换弹、子弹飞行与命中、伤害、呼吸回血、死亡与重生
 // 纯逻辑无 DOM 依赖，之后上服务端时可整体复用（把 localCtl 换成网络输入包）
-import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint } from './player.js';
+import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone } from './player.js';
 import { WEAPONS } from './weapons.js';
 import { raycastSolids, raycastPlayers } from './combat.js';
 import { createBotState, updateBot } from './bot.js';
@@ -21,6 +21,11 @@ export const MAX_HP = 100;
 export const RESPAWN_TIME = 2.5;
 export const HP_REGEN_DELAY = 4.0; // 脱战多久后开始呼吸回血
 export const HP_REGEN_RATE = 9; // 每秒回血
+export const HIT_FLASH_TIME = 0.24; // 受击闪白持续时间（角色闪白 / 受伤红屏共用）
+
+// 准星命中标记的持续时间（秒）：普通命中 < 爆头 < 击杀
+const HIT_MARK_TIME = { hit: 0.2, head: 0.32, kill: 0.52 };
+const HIT_MARK_RANK = { hit: 1, head: 2, kill: 3 };
 
 const NEUTRAL_CTL = {
   left: false, right: false, jumpHeld: false, jumpPressed: false,
@@ -37,7 +42,11 @@ export function createMatch(world) {
     nextId: 1,
     local: null,
     bot: null,
-    hitMark: 0, // 本地玩家命中敌人的准星反馈计时
+    hitMark: 0, // 本地玩家命中敌人的准星反馈剩余时间
+    hitMarkMax: 0.2, // 本次命中反馈的总时长（用于动画进度）
+    hitKind: 'hit', // 'hit' 普通命中 | 'head' 爆头 | 'kill' 击杀
+    floaters: [], // 世界空间飘字：伤害数字 / 爆头 / 击杀 { kind, x, y, vx, vy, life, maxLife, value, crit, toLocal, text, ... }
+    effects: [], // 世界空间瞬时特效：冲击波圆环 { type:'ring', x, y, color, r0, r1, life, maxLife, width }
     autoReload: true, // 设置面板可关：打空弹夹是否自动换弹
     events: [], // 本帧事件（击杀/开火/换弹等），之后接音效/联机广播用
   };
@@ -181,6 +190,25 @@ export function updateMatch(match, dt, localCtl) {
 
   updateBullets(match, dt);
   updateParticles(match, dt);
+
+  // ---- 飘字与冲击波特效 ----
+  for (let i = match.floaters.length - 1; i >= 0; i--) {
+    const f = match.floaters[i];
+    f.life -= dt;
+    if (f.life <= 0) {
+      match.floaters.splice(i, 1);
+      continue;
+    }
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.vy += 44 * dt; // 先往上飘，再慢慢减速
+    f.pop = Math.max(0, f.pop - dt * 8);
+  }
+  for (let i = match.effects.length - 1; i >= 0; i--) {
+    const e = match.effects[i];
+    e.life -= dt;
+    if (e.life <= 0) match.effects.splice(i, 1);
+  }
 }
 
 // ---------- 武器 / 弹药 ----------
@@ -239,6 +267,7 @@ function tryFire(match, p) {
       vx: Math.cos(a) * w.speed,
       vy: Math.sin(a) * w.speed,
       damage: w.damage,
+      crit: w.headshot || 1, // 命中头部时的伤害倍率
       owner: p.id,
       life: w.range,
       color: w.color,
@@ -270,11 +299,14 @@ function updateBullets(match, dt) {
     const tp = pHit ? pHit.t : Infinity;
 
     if (tp < ts && tp <= 1) {
-      // 命中玩家
-      const hx = b.x + (x1 - b.x) * tp;
-      const hy = b.y + (y1 - b.y) * tp;
-      damagePlayer(match, pHit.player, b.damage, b.owner, b.vx, b.vy);
-      spawnSparks(match, hx, hy, '#ff8595', 6, Math.atan2(-b.vy, -b.vx), 220, 0.9);
+      // 命中玩家：按落点是否在头部区域判定爆头
+      const hx = pHit.x;
+      const hy = pHit.y;
+      const victim = pHit.player;
+      const hz = headZone(victim);
+      const headshot = hy >= hz.top - 0.01 && hy <= hz.bottom;
+      const dmg = b.damage * (headshot ? b.crit || 1 : 1);
+      damagePlayer(match, victim, dmg, b.owner, b.vx, b.vy, { headshot, x: hx, y: hy });
       bullets.splice(i, 1);
       continue;
     }
@@ -294,18 +326,40 @@ function updateBullets(match, dt) {
 
 // ---------- 伤害 / 死亡 / 重生 ----------
 
-function damagePlayer(match, victim, dmg, ownerId, vx, vy) {
+function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   if (!victim.alive) return;
 
+  const headshot = !!info.headshot;
+  const toLocal = victim === match.local;
+  const fromLocal = ownerId === match.local.id;
+  const hx = info.x ?? victim.x;
+  const hy = info.y ?? victim.y - victim.height * 0.6;
+  const dirA = Math.atan2(-vy, -vx);
+
   victim.hp -= dmg;
-  victim.hitFlash = 0.18;
+  victim.hitFlash = HIT_FLASH_TIME; // 受击闪白（角色本体 + 受伤者红屏）
   victim.hpRegenDelay = HP_REGEN_DELAY; // 受伤重置呼吸回血计时
   victim.regenning = false;
   const sp = Math.hypot(vx, vy) || 1;
-  victim.vx += (vx / sp) * 34;
+  victim.vx += (vx / sp) * 34 * (headshot ? 1.3 : 1); // 爆头击退更猛一点
 
-  // 本地玩家打中了人：准星命中提示
-  if (ownerId === match.local.id) match.hitMark = 0.16;
+  // 命中粒子 + 冲击波：爆头金色更大，普通红色
+  if (headshot) {
+    spawnSparks(match, hx, hy, '#ffd166', 12, dirA, 320, 1.0);
+    spawnSparks(match, hx, hy, '#fff3c4', 6, dirA, 220, 0.8);
+    addEffect(match, { type: 'ring', x: hx, y: hy, color: '#ffd166', r0: 3, r1: 26, life: 0.24, width: 2.4 });
+  } else {
+    spawnSparks(match, hx, hy, '#ff8595', 8, dirA, 250, 0.9);
+    spawnSparks(match, hx, hy, '#ffd0d6', 3, dirA, 180, 0.7);
+  }
+
+  // 伤害飘字（同一目标短时间内的多次命中合并成一条，霰弹不刷屏）
+  addDamageFloater(match, victim, hx, hy, dmg, headshot, toLocal);
+
+  // 本地玩家打中了人：准星命中反馈（击杀 > 爆头 > 普通）
+  if (fromLocal) markHit(match, headshot ? 'head' : 'hit');
+
+  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, x: hx, y: hy });
 
   if (victim.hp <= 0) {
     victim.hp = 0;
@@ -323,12 +377,78 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy) {
     const killer = match.players.find((p) => p.id === ownerId);
     if (killer) killer.kills++;
 
-    // 阵亡爆散粒子（按角色主题色）
-    spawnSparks(match, victim.x, victim.y - victim.height * 0.55, victim.palette.accent, 20, -Math.PI / 2, 360, 3.0, 500);
-    spawnSparks(match, victim.x, victim.y - victim.height * 0.55, victim.palette.front, 10, -Math.PI / 2, 240, 3.0, 500);
+    // 阵亡爆散：更多粒子 + 两层冲击波 + 击杀飘字
+    const cx = victim.x;
+    const cy = victim.y - victim.height * 0.55;
+    spawnSparks(match, cx, cy, victim.palette.accent, 26, -Math.PI / 2, 420, 3.0, 520);
+    spawnSparks(match, cx, cy, victim.palette.front, 14, -Math.PI / 2, 280, 3.0, 520);
+    spawnSparks(match, cx, cy, '#ffffff', 8, -Math.PI / 2, 200, 3.14, 420);
+    addEffect(match, { type: 'ring', x: cx, y: cy, color: victim.palette.accent, r0: 12, r1: 96, life: 0.42, width: 3.6 });
+    addEffect(match, { type: 'ring', x: cx, y: cy, color: '#ffffff', r0: 4, r1: 58, life: 0.3, width: 2.2 });
+    match.floaters.push({
+      kind: 'kill',
+      x: cx,
+      y: cy - 24,
+      vx: 0,
+      vy: -30,
+      life: 1.05,
+      maxLife: 1.05,
+      value: 0,
+      text: headshot ? '爆头击杀' : '击杀',
+      sub: killer === match.local ? '+1' : '',
+      crit: headshot,
+      toLocal: killer === match.local,
+      pop: 1,
+    });
+    if (match.floaters.length > 60) match.floaters.splice(0, match.floaters.length - 60);
 
-    match.events.push({ type: 'kill', killer: killer ? killer.id : null, victim: victim.id });
+    if (fromLocal) markHit(match, 'kill');
+    match.events.push({ type: 'kill', killer: killer ? killer.id : null, victim: victim.id, headshot });
   }
+}
+
+// 准星命中标记：按 击杀 > 爆头 > 普通 的优先级刷新
+function markHit(match, kind) {
+  const cur = match.hitMark > 0 ? HIT_MARK_RANK[match.hitKind] || 0 : 0;
+  if (HIT_MARK_RANK[kind] < cur) return;
+  match.hitKind = kind;
+  match.hitMark = HIT_MARK_TIME[kind];
+  match.hitMarkMax = match.hitMark;
+}
+
+// 世界空间伤害飘字：同目标 80ms 内再次受击则累加数值并重新弹一下
+function addDamageFloater(match, victim, x, y, dmg, headshot, toLocal) {
+  const prev = match.floaters.find(
+    (f) => f.kind === 'dmg' && f.victim === victim.id && f.maxLife - f.life < 0.08,
+  );
+  if (prev) {
+    prev.value += dmg;
+    prev.crit = prev.crit || headshot;
+    prev.life = 0.82;
+    prev.maxLife = 0.82;
+    prev.pop = 1;
+    return;
+  }
+  match.floaters.push({
+    kind: 'dmg',
+    victim: victim.id,
+    x: x + (Math.random() * 2 - 1) * 7,
+    y: y - (headshot ? 46 : 14), // 爆头飘字放到名牌上方，不挡名字和准星
+    vx: (Math.random() * 2 - 1) * 26,
+    vy: headshot ? -92 : -80,
+    life: 0.82,
+    maxLife: 0.82,
+    value: dmg,
+    crit: headshot,
+    toLocal,
+    pop: 1,
+  });
+  if (match.floaters.length > 60) match.floaters.splice(0, match.floaters.length - 60);
+}
+
+function addEffect(match, e) {
+  match.effects.push({ maxLife: e.life, ...e });
+  if (match.effects.length > 40) match.effects.splice(0, match.effects.length - 40);
 }
 
 // 选择离所有存活敌人尽量远的重生点（带一点随机）

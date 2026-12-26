@@ -141,6 +141,17 @@ function findLaunch(world, bot, targetX, goalY) {
   return best;
 }
 
+// 人机的瞄准点：躯干中段（站/蹲在脚底上方约 42% 身高处，趴姿在身体中段），不是头部——
+// 配合 ±0.14 rad 的瞄准抖动，有约两成概率自然打到头（爆头），不会枪枪爆头
+function aimPoint(p) {
+  const pr = p.proneT || 0;
+  const sx = p.x;
+  const sy = p.y - p.height * 0.42;
+  const px = p.x + (p.facing >= 0 ? 1 : -1) * 8;
+  const py = p.y - 16;
+  return { x: sx + (px - sx) * pr, y: sy + (py - sy) * pr };
+}
+
 export function updateBot(match, bot, dt) {
   const ai = bot.ai;
   if (!bot.alive) {
@@ -167,7 +178,7 @@ export function updateBot(match, bot, dt) {
   }
 
   const bs = getShoulderPoint(bot);
-  const ts = getShoulderPoint(target);
+  const ts = aimPoint(target); // 人机瞄躯干中心，配合瞄准抖动偶尔自然打到头（爆头）
   const dx = target.x - bot.x;
   const dy = target.y - bot.y;
   const dist = Math.hypot(ts.x - bs.x, ts.y - bs.y);

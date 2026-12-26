@@ -4,7 +4,21 @@
 import { TAU, clamp, lerp, lerp2 } from '../core/math.js';
 import { NINJA_SCALE, PHYS } from '../game/player.js';
 import { WEAPONS } from '../game/weapons.js';
+import { HIT_FLASH_TIME } from '../game/match.js';
 import { drawGun } from './gun.js';
+
+// 颜色混合：受击闪白用（把角色配色往高亮色拽）
+function parseHex(h) {
+  let s = h;
+  if (s.length === 4) s = '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+  const n = parseInt(s.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function mixHex(a, b, t) {
+  const A = parseHex(a);
+  const B = parseHex(b);
+  return `rgb(${Math.round(A[0] + (B[0] - A[0]) * t)}, ${Math.round(A[1] + (B[1] - A[1]) * t)}, ${Math.round(A[2] + (B[2] - A[2]) * t)})`;
+}
 
 const DEFAULT_PALETTE = {
   front: '#f7f2e6', // 受光侧身体
@@ -160,7 +174,19 @@ function drawJetpack(ctx, p, pal, shoulder, hip, tdir, facing, time) {
  * p.muzzleFlash > 0 时在枪口画火光；p.recoil (0..1) 控制枪身后坐位移。
  */
 export function drawNinja(ctx, p, time) {
-  const pal = p.palette || DEFAULT_PALETTE;
+  const basePal = p.palette || DEFAULT_PALETTE;
+  // 受击闪白：整个角色往高亮白/粉红拽，命中反馈一眼可见
+  const flash = clamp((p.hitFlash || 0) / HIT_FLASH_TIME, 0, 1);
+  const pal = flash > 0.01
+    ? {
+        ...basePal,
+        front: mixHex(basePal.front, '#ffffff', flash * 0.85),
+        back: mixHex(basePal.back, '#ffdbe0', flash * 0.85),
+        accent: mixHex(basePal.accent, '#ffffff', flash * 0.65),
+        accentDark: mixHex(basePal.accentDark, '#ff9aa6', flash * 0.65),
+        eye: mixHex(basePal.eye, '#ff4d5e', flash * 0.6),
+      }
+    : basePal;
   const facing = p.facing >= 0 ? 1 : -1;
   const pr = p.proneT || 0;
   const c = p.crouchT || 0;

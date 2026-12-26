@@ -32,6 +32,12 @@ export function weaponStatRows(w) {
       hint: w.pellets > 1 ? `单颗弹丸 ${w.damage}，8 颗全中 ${w.damage * w.pellets}` : '每次命中扣除的生命',
     },
     { label: '射速', value: `${Math.round(rpm)} 发/分`, hint: `两发间隔 ${w.interval} 秒，${w.auto ? '按住连发' : '每次点击一发'}` },
+    {
+      label: '爆头',
+      value: `×${(w.headshot || 1).toFixed(2).replace(/0$/, '')}`,
+      hint: `命中头部时伤害 ×${w.headshot || 1}（单发/单颗 ${Math.round(w.damage * (w.headshot || 1) * 100) / 100}）`,
+      hot: true,
+    },
     { label: '理论 DPS', value: dps.toFixed(1), hint: '全部命中时每秒伤害' },
     { label: '弹夹', value: `${w.mag} 发`, hint: '一个弹夹的子弹数' },
     { label: '换弹', value: `${w.reload.toFixed(2)} s`, hint: '换弹期间不能开火' },

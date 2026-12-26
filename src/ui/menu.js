@@ -108,6 +108,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
       for (const row of weaponStatRows(w)) {
         const item = document.createElement('div');
         item.title = row.hint || '';
+        if (row.hot) item.className = 'hot';
         const label = document.createElement('span');
         label.textContent = row.label;
         const val = document.createElement('b');

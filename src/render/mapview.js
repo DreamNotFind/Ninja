@@ -1,4 +1,4 @@
-// 大地图总览（按 M 开关）：显示整张地图、全部地形、双方位置与朝向、当前镜头视野
+// 大地图总览（按住 M 显示，松开收起）：显示整张地图、全部地形、双方位置与朝向、当前镜头视野
 import { TAU } from '../core/math.js';
 
 const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -173,7 +173,7 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
   ctx.fillStyle = 'rgba(190, 204, 255, 0.6)';
   ctx.font = `500 12px ${FONT}`;
   ctx.textAlign = 'left';
-  ctx.fillText(`按 ${mapKey} 关闭`, W / 2 + 16, oy - 29);
+  ctx.fillText(`松开 ${mapKey} 关闭`, W / 2 + 16, oy - 29);
 
   // 图例（右上角空白处）
   const legend = [
