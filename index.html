@@ -22,7 +22,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <span>原型 v0.7</span></p>
+      <p class="home-sub">夜战火柴人射击 · <span>原型 v0.8</span></p>
 
       <nav class="home-menu" aria-label="主菜单">
         <button type="button" id="home-play" class="home-btn primary">
@@ -79,21 +79,24 @@
         <button type="button" id="ed-delete" class="ed-btn danger" title="删除选中图形 (Delete)">删除选中</button>
         <span class="ed-sep" aria-hidden="true"></span>
         <button type="button" id="ed-new" class="ed-btn">新建</button>
-        <button type="button" id="ed-save" class="ed-btn">保存</button>
+        <button type="button" id="ed-save" class="ed-btn" title="保存到浏览器本地">保存</button>
+        <button type="button" id="ed-export" class="ed-btn" title="下载 .json 地图文件到本机">导出文件</button>
+        <button type="button" id="ed-import" class="ed-btn" title="从本机选择 .json 地图文件导入编辑器">导入文件</button>
         <button type="button" id="ed-use" class="ed-btn primary">使用当前地图</button>
         <button type="button" id="ed-home" class="ed-btn ghost">返回主页</button>
       </div>
     </header>
+    <input type="file" id="ed-import-file" accept=".json,application/json" hidden />
 
     <div class="ed-body">
       <aside class="ed-left">
         <h3 class="ed-side-title">工具</h3>
         <div id="ed-tools" class="ed-tools">
-          <button type="button" class="ed-tool active" data-tool="select" title="选择 / 移动 (V)">选择</button>
-          <button type="button" class="ed-tool" data-tool="rect" title="矩形 (R)">矩形</button>
-          <button type="button" class="ed-tool" data-tool="ellipse" title="圆 / 椭圆 (E)">椭圆</button>
-          <button type="button" class="ed-tool" data-tool="poly" title="多边形 (P)">多边形</button>
-          <button type="button" class="ed-tool" data-tool="eraser" title="橡皮擦 (X)">橡皮擦</button>
+          <button type="button" class="ed-tool active" data-tool="select" title="选择 / 移动 (1)">选择<kbd class="ed-k">1</kbd></button>
+          <button type="button" class="ed-tool" data-tool="rect" title="矩形 (2)">矩形<kbd class="ed-k">2</kbd></button>
+          <button type="button" class="ed-tool" data-tool="ellipse" title="圆 / 椭圆 (3)">椭圆<kbd class="ed-k">3</kbd></button>
+          <button type="button" class="ed-tool" data-tool="poly" title="多边形 (4)">多边形<kbd class="ed-k">4</kbd></button>
+          <button type="button" class="ed-tool" data-tool="eraser" title="橡皮擦 (5)">橡皮擦<kbd class="ed-k">5</kbd></button>
         </div>
 
         <h3 class="ed-side-title">材质</h3>
@@ -120,7 +123,7 @@
           <span id="ed-count" class="ed-count"></span>
         </div>
         <div id="ed-list" class="ed-list"></div>
-        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />地图保存在本机浏览器（localStorage），内置默认地图不可删除。</p>
+        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图下载为 .json 或读回本机文件；内置默认地图不可删除。</p>
       </aside>
     </div>
   </div>
@@ -144,7 +147,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag">原型 v0.7 · 主页 + 地图编辑器 + 单机</span>
+        <span class="tag">原型 v0.8 · 主页 + 地图编辑器 + 单机</span>
       </header>
 
       <div class="score" aria-label="战绩">

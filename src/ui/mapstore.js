@@ -169,6 +169,44 @@ export function getCurrentName() {
   return getCurrentDef().name;
 }
 
+export const FILE_FORMAT = 'ninja-map';
+export const FILE_VERSION = 1;
+
+// 导出为可下载的地图文件内容（.json）：带格式标记，方便以后扩展；字段是纯数据
+export function serializeMapFile(def) {
+  const d = normalizeMapDef(def);
+  return JSON.stringify(
+    {
+      format: FILE_FORMAT,
+      version: FILE_VERSION,
+      name: d.name,
+      w: d.w,
+      h: d.h,
+      solids: d.solids,
+    },
+    null,
+    2
+  );
+}
+
+// 解析导入的地图文件：接受本编辑器导出的包装格式，也兼容直接写 { name, w, h, solids } 的 JSON
+// 返回 { ok: true, def } 或 { ok: false, error }
+export function parseMapFile(text) {
+  if (typeof text !== 'string' || !text.trim()) return { ok: false, error: '文件是空的' };
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, error: '不是有效的 JSON 文件' };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '不是地图文件' };
+  if (!Array.isArray(raw.solids)) return { ok: false, error: '不是地图文件：缺少图形列表' };
+  const def = normalizeMapDef({ name: raw.name, w: raw.w, h: raw.h, solids: raw.solids });
+  if (def.solids.length === 0) return { ok: false, error: '文件里没有可用的图形' };
+  def.id = null;
+  return { ok: true, def };
+}
+
 export function clearAll() {
   removeRaw(MAPS_KEY);
   removeRaw(CURRENT_KEY);
@@ -178,6 +216,8 @@ export const mapstore = {
   BUILTIN_ID,
   MAPS_KEY,
   CURRENT_KEY,
+  FILE_FORMAT,
+  FILE_VERSION,
   getBuiltin,
   listMaps,
   listUserMaps,
@@ -189,5 +229,7 @@ export const mapstore = {
   setCurrent,
   getCurrentDef,
   getCurrentName,
+  serializeMapFile,
+  parseMapFile,
   clearAll,
 };

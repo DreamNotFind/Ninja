@@ -30,6 +30,7 @@ export const PHYS = {
   FRICTION_AIR: 400,
   COYOTE: 0.1, // 离开地面后的宽容起跳时间
   JUMP_BUFFER: 0.12, // 落地前的预输入时间
+  MAX_SLOPE: 0.75, // 可直接走上去的最大坡度（tan≈37°，约 37° 以内的缓坡；更陡的坡仍会挡人）
   STAND_H: Math.round(92 * NINJA_SCALE), // 72
   CROUCH_H: Math.round(60 * NINJA_SCALE), // 47
   PRONE_H: Math.round(38 * NINJA_SCALE), // 30
@@ -300,10 +301,11 @@ export function updatePlayer(p, ctl, dt, world) {
   if (!skipGravity) p.vy = Math.min(p.vy + P.GRAVITY * dt, P.MAX_FALL);
 
   // ---- 碰撞：先 X 后 Y，分轴处理；支持矩形/椭圆/多边形任意形状，四面都不能穿透 ----
+  // 缓坡：着地左右移动时允许小步抬升并自动贴回坡面（坡度超过 MAX_SLOPE 的陡坡依然会被挡住）
   const half = P.WIDTH / 2;
-
-  // X 轴（小步扫掠 + 二分找接触点）
-  movePlayerX(p, world, p.vx * dt);
+  const wasGrounded = p.onGround;
+  const dx = p.vx * dt;
+  const xres = movePlayerX(p, world, dx, wasGrounded && p.vy >= 0);
 
   // 世界左右边界
   const minX = half + P.BOUND_MARGIN;
@@ -311,10 +313,25 @@ export function updatePlayer(p, ctl, dt, world) {
   if (p.x < minX) { p.x = minX; if (p.vx < 0) p.vx = 0; }
   if (p.x > maxX) { p.x = maxX; if (p.vx > 0) p.vx = 0; }
 
-  // Y 轴（小步扫掠 + 二分找接触点）
-  p.onGround = false;
-  p.standingOn = null;
-  movePlayerY(p, world, p.vy * dt);
+  // Y 轴：刚刚在地面上水平移动过（含爬坡）时，先向下探一小段贴地：
+  // 上坡时落回台阶面、下坡时贴住坡面，避免在坡上一步一悬空。
+  let snapped = false;
+  if (wasGrounded && p.vy >= 0 && xres.moved) {
+    const maxDrop = xres.lift + Math.abs(dx) * P.MAX_SLOPE + 2;
+    const hit = probeLanding(p, world, maxDrop);
+    if (hit) {
+      p.y = hit.y;
+      p.vy = 0;
+      p.onGround = true;
+      p.standingOn = hit.solid;
+      snapped = true;
+    }
+  }
+  if (!snapped) {
+    p.onGround = false;
+    p.standingOn = null;
+    movePlayerY(p, world, p.vy * dt);
+  }
 
   // 世界顶部边界：头不能飞出地图
   const topMargin = P.TOP_MARGIN;
@@ -348,69 +365,127 @@ export function updatePlayer(p, ctl, dt, world) {
 
 // ---------- 通用形状碰撞（矩形 / 椭圆 / 多边形） ----------
 
-function overlapsAtX(p, world, half, top, x) {
+// 脚底在 footY、水平中心在 x 的碰撞盒是否与任一实体重叠（通用形状）
+function blockedAt(p, world, half, x, footY) {
+  const top = footY - p.height;
+  if (footY - top <= 0) return false;
   for (const s of world.solids) {
     if (x + half <= s.x || x - half >= s.x + s.w) continue;
-    if (p.y <= s.y || top >= s.y + s.h) continue;
-    if (solidIntersectsBox(s, x - half, top, x + half, p.y)) return true;
+    if (footY <= s.y || top >= s.y + s.h) continue;
+    if (solidIntersectsBox(s, x - half, top, x + half, footY)) return true;
   }
   return false;
 }
 
-function firstOverlapX(p, world, half, top, x) {
+// 在 footY 下方 probe 处支撑玩家的实体（用于落地后记录 standingOn）
+function supportAt(p, world, half, footY) {
+  const probeY = footY + 0.08;
+  const top = probeY - p.height;
   for (const s of world.solids) {
-    if (x + half <= s.x || x - half >= s.x + s.w) continue;
-    if (p.y <= s.y || top >= s.y + s.h) continue;
-    if (solidIntersectsBox(s, x - half, top, x + half, p.y)) return s;
+    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
+    if (probeY <= s.y || top >= s.y + s.h) continue;
+    if (solidIntersectsBox(s, p.x - half, top, p.x + half, probeY)) return s;
   }
   return null;
 }
 
-function overlapsAtY(p, world, half, y) {
-  const top = y - p.height;
+// 当前位置在 footY 处重叠的第一个实体（极少见：出生点/改图后被压进实体）
+function firstOverlap(p, world, half, footY) {
+  const top = footY - p.height;
   for (const s of world.solids) {
     if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-    if (y <= s.y || top >= s.y + s.h) continue;
-    if (solidIntersectsBox(s, p.x - half, top, p.x + half, y)) return true;
+    if (footY <= s.y || top >= s.y + s.h) continue;
+    if (solidIntersectsBox(s, p.x - half, top, p.x + half, footY)) return s;
   }
-  return false;
+  return null;
 }
 
-// 横向扫掠：位移拆成 ≤8px 的小步，每步先测终点是否重叠，重叠则在 [起点, 终点] 上二分找最远的无碰撞位置
-function movePlayerX(p, world, dx) {
-  if (dx === 0) return;
+// 向下探测 maxDrop 内最近的地面：小步下落，碰到实体后在最后一步内二分找落脚点
+function probeLanding(p, world, maxDrop) {
+  if (!(maxDrop > 0)) return null;
   const half = p.width / 2;
-  const top = p.y - p.height;
+  if (blockedAt(p, world, half, p.x, p.y)) return null;
+  const steps = Math.max(1, Math.ceil(maxDrop / 4));
+  const step = maxDrop / steps;
+  let prev = p.y;
+  for (let i = 1; i <= steps; i++) {
+    const y = p.y + step * i;
+    if (blockedAt(p, world, half, p.x, y)) {
+      let lo = 0;
+      let hi = step;
+      for (let k = 0; k < 12; k++) {
+        const mid = (lo + hi) / 2;
+        if (blockedAt(p, world, half, p.x, prev + mid)) hi = mid;
+        else lo = mid;
+      }
+      const landY = prev + lo;
+      return { y: landY, solid: supportAt(p, world, half, landY) };
+    }
+    prev = y;
+  }
+  return null;
+}
+
+// 横向扫掠：位移拆成 ≤8px 的小步，每步先测终点是否重叠，重叠则在 [起点, 终点] 上二分找最远的无碰撞位置。
+// canStep 为真（着地且没在上升）时，若被缓坡挡住会尝试抬升最多 step*MAX_SLOPE 绕过；
+// 抬升量随水平距离线性限制，所以缓坡（≤37° 左右）能走上去，45° 及更陡的坡/墙仍然挡住。
+function movePlayerX(p, world, dx, canStep) {
+  if (dx === 0) return { moved: false, lifted: false, lift: 0 };
+  const half = p.width / 2;
   const steps = Math.max(1, Math.ceil(Math.abs(dx) / 8));
   const step = dx / steps;
+  let liftTotal = 0;
+  let anyMoved = false;
   for (let i = 0; i < steps; i++) {
     const x0 = p.x;
     const x1 = x0 + step;
-    if (!overlapsAtX(p, world, half, top, x1)) {
+    if (!blockedAt(p, world, half, x1, p.y)) {
       p.x = x1;
+      anyMoved = true;
       continue;
     }
-    if (overlapsAtX(p, world, half, top, x0)) {
+    if (blockedAt(p, world, half, x0, p.y)) {
       // 已在实体内（极少见，如出生点被改图压住）：按包围盒方向推出
-      const s = firstOverlapX(p, world, half, top, x0);
+      const s = firstOverlap(p, world, half, p.y);
       if (s) {
         const fromLeft = step > 0 || p.x < s.x + s.w / 2;
         p.x = fromLeft ? s.x - half : s.x + s.w + half;
       }
       p.vx = 0;
-      return;
+      return { moved: anyMoved, lifted: liftTotal > 0, lift: liftTotal };
+    }
+    if (canStep) {
+      const budget = Math.abs(step) * PHYS.MAX_SLOPE + 0.3;
+      const topRoom = p.y - p.height - PHYS.TOP_MARGIN - 0.02;
+      const maxLift = Math.min(budget, topRoom);
+      if (maxLift > 0 && !blockedAt(p, world, half, x1, p.y - maxLift)) {
+        // 二分最小抬升量：lo 会撞，hi 不撞
+        let lo = 0;
+        let hi = maxLift;
+        for (let k = 0; k < 12; k++) {
+          const mid = (lo + hi) / 2;
+          if (blockedAt(p, world, half, x1, p.y - mid)) lo = mid;
+          else hi = mid;
+        }
+        p.x = x1;
+        p.y -= hi;
+        liftTotal += hi;
+        anyMoved = true;
+        continue;
+      }
     }
     let lo = 0;
     let hi = 1;
     for (let k = 0; k < 12; k++) {
       const mid = (lo + hi) / 2;
-      if (overlapsAtX(p, world, half, top, x0 + step * mid)) hi = mid;
+      if (blockedAt(p, world, half, x0 + step * mid, p.y)) hi = mid;
       else lo = mid;
     }
     p.x = x0 + step * lo;
     p.vx = 0;
-    return;
+    return { moved: anyMoved || lo > 0, lifted: liftTotal > 0, lift: liftTotal };
   }
+  return { moved: anyMoved, lifted: liftTotal > 0, lift: liftTotal };
 }
 
 // 纵向扫掠：下落接触为落地（设置 onGround / standingOn），上升接触为撞头
@@ -422,11 +497,11 @@ function movePlayerY(p, world, dy) {
   for (let i = 0; i < steps; i++) {
     const y0 = p.y;
     const y1 = y0 + step;
-    if (!overlapsAtY(p, world, half, y1)) {
+    if (!blockedAt(p, world, half, p.x, y1)) {
       p.y = y1;
       continue;
     }
-    if (overlapsAtY(p, world, half, y0)) {
+    if (blockedAt(p, world, half, p.x, y0)) {
       // 已嵌入实体：向上/向下就近推出
       let best = null;
       for (const s of world.solids) {
@@ -452,24 +527,18 @@ function movePlayerY(p, world, dy) {
     let hi = 1;
     for (let k = 0; k < 12; k++) {
       const mid = (lo + hi) / 2;
-      if (overlapsAtY(p, world, half, y0 + step * mid)) hi = mid;
+      if (blockedAt(p, world, half, p.x, y0 + step * mid)) hi = mid;
       else lo = mid;
     }
     const hy = y0 + step * lo;
     p.y = hy;
     p.vy = 0;
     if (step > 0) {
-      // 下落接触：确认踩在哪个实体上（再往前探 0.08px 找重叠实体）
-      const probeY = hy + 0.08;
-      const top = probeY - p.height;
-      for (const s of world.solids) {
-        if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-        if (probeY <= s.y || top >= s.y + s.h) continue;
-        if (solidIntersectsBox(s, p.x - half, top, p.x + half, probeY)) {
-          p.onGround = true;
-          p.standingOn = s;
-          break;
-        }
+      // 下落接触：记录踩在哪个实体上
+      const s = supportAt(p, world, half, hy);
+      if (s) {
+        p.onGround = true;
+        p.standingOn = s;
       }
     }
     return;

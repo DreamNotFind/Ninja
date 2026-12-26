@@ -1,5 +1,5 @@
-// 地图编辑器：在画布上绘制矩形 / 椭圆 / 多边形 / 橡皮擦，选择移动，材质，撤销重做，
-// 保存到本地（mapstore）、加载、删除、设为当前并使用。
+// 地图编辑器：在画布上绘制矩形 / 椭圆 / 多边形 / 橡皮擦，选择（框选、Ctrl 多选、整体拖动、复制粘贴），
+// 材质，撤销重做，保存到本地（mapstore）、导出 / 导入 .json 文件、加载、删除、设为当前并使用。
 // 渲染直接复用游戏里的 drawSolid，保证编辑器所见即游戏所得。
 import { clamp } from '../core/math.js';
 import { MATERIALS, getMaterial } from '../game/materials.js';
@@ -15,16 +15,25 @@ const HISTORY_MAX = 100;
 const ZOOM_MIN = 0.04;
 const ZOOM_MAX = 4;
 const CLOSE_PX = 12; // 多边形点回起点闭合的屏幕半径
+const PAN_SPEED = 620; // WASD 平移画布速度（屏幕像素/秒）
+const PAN_THRESHOLD = 3; // 右键移动超过多少屏幕像素才算拖动平移
+const PASTE_STEP = 40; // Ctrl+V 每次粘贴的错开距离
 
 const TOOL_NAMES = { select: '选择', rect: '矩形', ellipse: '椭圆', poly: '多边形', eraser: '橡皮擦' };
 const SHAPE_NAMES = { rect: '矩形', ellipse: '椭圆', poly: '多边形' };
 const TOOL_TIPS = {
-  select: '左键点选图形并拖动移动（点材质可给选中图形换色）；拖动空白平移；方向键微调（Shift 10px）；Delete 删除。',
-  rect: '按住左键拖出矩形（Shift 正方形），松开完成。',
-  ellipse: '按住左键拖出外接矩形，松开得到椭圆 / 圆（Shift 正圆）。',
-  poly: '左键逐点添加；点回起点、双击或回车闭合；右键 / Backspace 撤回一点；Esc 取消。',
-  eraser: '点中或按住划过图形即可删除（可撤销）。',
+  select: '左键点选并拖动；空白处按住左键拖出选框，选中矩形内的图形；Ctrl+左键加选 / 减选，选中多个可一起拖动；Ctrl+C 复制、Ctrl+V 粘贴；右键拖动平移画布；方向键微调（Shift 10px）；Delete 删除。',
+  rect: '按住左键拖出矩形（Shift 正方形），松开完成。右键拖动平移画布。',
+  ellipse: '按住左键拖出外接矩形，松开得到椭圆 / 圆（Shift 正圆）。右键拖动平移画布。',
+  poly: '左键逐点添加；点回起点、双击或回车闭合；右键（未拖动时）/ Backspace 撤回一点；Esc 取消；按住右键拖动平移画布。',
+  eraser: '点中或按住划过图形即可删除（可撤销）。右键拖动平移画布。',
 };
+const TOOL_BY_KEY = {
+  Digit1: 'select', Digit2: 'rect', Digit3: 'ellipse', Digit4: 'poly', Digit5: 'eraser',
+  Numpad1: 'select', Numpad2: 'rect', Numpad3: 'ellipse', Numpad4: 'poly', Numpad5: 'eraser',
+};
+const PAN_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+const PAN_SET = new Set(PAN_CODES);
 
 export function createEditor({ onUse, onHome, toast = () => {} }) {
   const root = document.getElementById('editor');
@@ -40,6 +49,9 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     del: document.getElementById('ed-delete'),
     newBtn: document.getElementById('ed-new'),
     save: document.getElementById('ed-save'),
+    exportBtn: document.getElementById('ed-export'),
+    importBtn: document.getElementById('ed-import'),
+    file: document.getElementById('ed-import-file'),
     use: document.getElementById('ed-use'),
     home: document.getElementById('ed-home'),
     tools: document.getElementById('ed-tools'),
@@ -58,7 +70,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   let isOpen = false;
   let doc = null; // { id, name, w, h, solids }
   let savedSig = '';
-  let selected = -1;
+  let selected = []; // 选中图形索引（升序，可多选）
   let hover = -1;
   let tool = 'select';
   let mat = 'stone';
@@ -67,8 +79,13 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   let hIndex = -1;
   let poly = null; // { points: [{x,y}] }
   let drag = null; // 当前拖拽会话
+  let clipboard = null; // { shapes:[...], bounds:{x,y,w,h} } 编辑器内部剪贴板
+  let pasteCount = 0;
   let spaceDown = false;
   let armed = null; // 顶部/列表按钮的二次确认
+  const panKeys = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };
+  let panRaf = 0;
+  let panLast = 0;
 
   const cam = { x: 0, y: 0, zoom: 1 };
   let baseZoom = 1;
@@ -94,6 +111,43 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   }
   function snapPoint(wx, wy) {
     return { x: clamp(snapV(wx), 0, doc.w), y: clamp(snapV(wy), 0, doc.h) };
+  }
+
+  // ---------- 选择辅助 ----------
+  function cleanSelection() {
+    if (!doc) {
+      selected = [];
+      return;
+    }
+    const n = doc.solids.length;
+    selected = [...new Set(selected)].filter((i) => Number.isInteger(i) && i >= 0 && i < n).sort((a, b) => a - b);
+  }
+  function isSelected(i) {
+    return selected.includes(i);
+  }
+  function unionBounds(shapes) {
+    let b = null;
+    for (const s of shapes) {
+      const sb = shapeBounds(s);
+      if (!b) {
+        b = { x: sb.x, y: sb.y, w: sb.w, h: sb.h };
+      } else {
+        const x1 = Math.max(b.x + b.w, sb.x + sb.w);
+        const y1 = Math.max(b.y + b.h, sb.y + sb.h);
+        b.x = Math.min(b.x, sb.x);
+        b.y = Math.min(b.y, sb.y);
+        b.w = x1 - b.x;
+        b.h = y1 - b.y;
+      }
+    }
+    return b;
+  }
+  function selectionBounds() {
+    if (!doc || selected.length === 0) return null;
+    return unionBounds(selected.filter((i) => doc.solids[i]).map((i) => doc.solids[i]));
+  }
+  function boundsInside(b, x0, y0, x1, y1) {
+    return b.x >= x0 - 0.01 && b.y >= y0 - 0.01 && b.x + b.w <= x1 + 0.01 && b.y + b.h <= y1 + 0.01;
   }
 
   // ---------- 文档 / 历史 ----------
@@ -135,7 +189,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     afterHistoryJump();
   }
   function afterHistoryJump() {
-    selected = -1;
+    selected = [];
     hover = -1;
     poly = null;
     drag = null;
@@ -161,14 +215,18 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       return false;
     }
     doc.solids.push(s);
-    selected = doc.solids.length - 1;
+    selected = [doc.solids.length - 1];
+    hover = -1;
     commit();
     return true;
   }
   function deleteSelected() {
-    if (!doc || selected < 0 || selected >= doc.solids.length) return;
-    doc.solids.splice(selected, 1);
-    selected = -1;
+    if (!doc) return;
+    cleanSelection();
+    if (selected.length === 0) return;
+    const gone = new Set(selected);
+    doc.solids = doc.solids.filter((_, i) => !gone.has(i));
+    selected = [];
     hover = -1;
     commit();
   }
@@ -177,16 +235,18 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     const d = normalizeMapDef(def);
     doc = {
       id: asNew ? null : d.id || null,
-      name: asNew ? d.name : d.name,
+      name: d.name,
       w: d.w,
       h: d.h,
       solids: d.solids,
     };
     savedSig = doc.id ? sig() : '';
-    selected = -1;
+    selected = [];
     hover = -1;
     poly = null;
     drag = null;
+    clipboard = null;
+    pasteCount = 0;
     el.name.value = doc.name;
     resetHistory();
   }
@@ -245,6 +305,46 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     canvas.height = Math.round(ch * dpr);
     if (doc && atFit) fitView();
     else scheduleDraw();
+  }
+
+  // ---------- WASD 平移画布 ----------
+  function panAny() {
+    return panKeys.KeyW || panKeys.KeyA || panKeys.KeyS || panKeys.KeyD;
+  }
+  function stopPan() {
+    for (const c of PAN_CODES) panKeys[c] = false;
+    if (panRaf) {
+      cancelAnimationFrame(panRaf);
+      panRaf = 0;
+    }
+    panLast = 0;
+  }
+  function ensurePan() {
+    if (panRaf) return;
+    panLast = 0;
+    panRaf = requestAnimationFrame(panTick);
+  }
+  function panTick(ts) {
+    panRaf = 0;
+    if (!isOpen || !doc || !panAny()) {
+      panLast = 0;
+      return;
+    }
+    const dt = panLast ? Math.min(0.05, (ts - panLast) / 1000) : 1 / 60;
+    panLast = ts;
+    const dx = (panKeys.KeyD ? 1 : 0) - (panKeys.KeyA ? 1 : 0);
+    const dy = (panKeys.KeyS ? 1 : 0) - (panKeys.KeyW ? 1 : 0);
+    if (dx !== 0 || dy !== 0) {
+      // 屏幕速度恒定（放大时世界位移相应变小）
+      const speed = PAN_SPEED / cam.zoom;
+      cam.x += dx * speed * dt;
+      cam.y += dy * speed * dt;
+      clampCam();
+      atFit = false;
+      scheduleDraw();
+    }
+    if (panAny()) panRaf = requestAnimationFrame(panTick);
+    else panLast = 0;
   }
 
   // ---------- 界面 ----------
@@ -402,11 +502,12 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (!el.tip) return;
     el.tip.innerHTML =
       `<b>${TOOL_NAMES[tool]}</b> ${TOOL_TIPS[tool]}<br/>` +
-      `滚轮缩放 · 中键或空格+拖动平移 · 吸附 ${GRID}px · Ctrl+Z / Ctrl+Y 撤销重做`;
+      `数字 1-5 切换工具 · WASD / 右键拖动平移 · 滚轮缩放 · 吸附 ${GRID}px · Ctrl+Z / Ctrl+Y 撤销重做`;
   }
 
   function updateUI() {
     if (!doc) return;
+    cleanSelection();
     // 保存状态
     const dirty = isDirty();
     if (dirty) {
@@ -421,7 +522,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     }
     el.undo.disabled = hIndex <= 0;
     el.redo.disabled = hIndex >= history.length - 1;
-    el.del.disabled = selected < 0 || selected >= doc.solids.length;
+    el.del.disabled = selected.length === 0;
 
     for (const b of el.tools.querySelectorAll('.ed-tool')) {
       b.classList.toggle('active', b.dataset.tool === tool);
@@ -433,27 +534,35 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     // 状态栏信息
     if (poly) {
       el.info.textContent = `多边形：已加 ${poly.points.length} 个点（回车 / 双击 / 点起点闭合，Esc 取消）`;
-    } else if (selected >= 0 && selected < doc.solids.length) {
-      const s = doc.solids[selected];
+    } else if (selected.length === 1) {
+      const s = doc.solids[selected[0]];
       const b = shapeBounds(s);
       el.info.textContent = `已选：${SHAPE_NAMES[s.shape || 'rect']} · ${getMaterial(s.mat).name} · ${Math.round(b.w)}×${Math.round(b.h)}`;
+    } else if (selected.length > 1) {
+      const b = selectionBounds();
+      el.info.textContent = b
+        ? `已选 ${selected.length} 个图形 · 包围盒 ${Math.round(b.w)}×${Math.round(b.h)}（可一起拖动）`
+        : `已选 ${selected.length} 个图形`;
     } else {
       el.info.textContent = `未选中 · 共 ${doc.solids.length} 个图形`;
     }
 
     // 光标
     let cursor = 'crosshair';
-    if (tool === 'select') cursor = drag && drag.type === 'move' ? 'grabbing' : hover >= 0 ? 'move' : 'default';
-    else if (tool === 'eraser') cursor = 'pointer';
+    if (drag && (drag.type === 'pan' || drag.type === 'rpan' || drag.type === 'move')) {
+      cursor = drag.type === 'rpan' && !drag.moved ? 'default' : 'grabbing';
+    } else if (tool === 'select') {
+      cursor = hover >= 0 ? 'move' : 'default';
+    } else if (tool === 'eraser') {
+      cursor = 'pointer';
+    }
     canvas.style.cursor = cursor;
   }
 
   // ---------- 工具 / 材质 ----------
   function setTool(t) {
     if (!TOOL_NAMES[t] || tool === t) return;
-    if (poly) {
-      poly = null;
-    }
+    if (poly) poly = null;
     if (drag) finishDrag(false);
     tool = t;
     updateTip();
@@ -465,10 +574,21 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (getMaterial(id).id !== id) return;
     mat = id;
     // 只有「选择」工具下，点材质才给选中图形换材质；绘图工具下只是换画笔材质，避免误改刚画的图形
-    if (tool === 'select' && doc && selected >= 0 && selected < doc.solids.length && doc.solids[selected].mat !== id) {
-      doc.solids[selected].mat = id;
-      commit();
-      return;
+    if (tool === 'select' && doc) {
+      cleanSelection();
+      if (selected.length > 0) {
+        let changed = false;
+        for (const i of selected) {
+          if (doc.solids[i].mat !== id) {
+            doc.solids[i].mat = id;
+            changed = true;
+          }
+        }
+        if (changed) {
+          commit();
+          return;
+        }
+      }
     }
     updateUI();
     scheduleDraw();
@@ -601,7 +721,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     for (const s of doc.solids) drawSolid(ctx, s, { strokeScale });
 
     // 悬停轮廓
-    if (hover >= 0 && hover < doc.solids.length && hover !== selected && (tool === 'eraser' || tool === 'select')) {
+    if (!drag && hover >= 0 && hover < doc.solids.length && !isSelected(hover) && (tool === 'eraser' || tool === 'select')) {
       strokeShape(
         doc.solids[hover],
         tool === 'eraser' ? 'rgba(255,93,112,0.9)' : 'rgba(220,230,255,0.55)',
@@ -610,26 +730,41 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       );
     }
 
-    // 选中轮廓 + 包围盒角点
-    if (selected >= 0 && selected < doc.solids.length) {
-      const s = doc.solids[selected];
-      strokeShape(s, 'rgba(255,209,102,0.35)', 6, null);
-      strokeShape(s, '#ffd166', 2.2, [6, 4]);
-      const b = shapeBounds(s);
-      const hs = 4 / k;
-      ctx.fillStyle = '#ffd166';
-      ctx.strokeStyle = 'rgba(7,11,24,0.9)';
-      ctx.lineWidth = 1.2 / k;
-      for (const [px, py] of [
-        [b.x, b.y],
-        [b.x + b.w, b.y],
-        [b.x, b.y + b.h],
-        [b.x + b.w, b.y + b.h],
-      ]) {
-        ctx.beginPath();
-        ctx.rect(px - hs, py - hs, hs * 2, hs * 2);
-        ctx.fill();
-        ctx.stroke();
+    // 选中轮廓（支持多选）+ 包围盒角点
+    cleanSelection();
+    if (selected.length > 0) {
+      for (const i of selected) {
+        const s = doc.solids[i];
+        if (!s) continue;
+        strokeShape(s, 'rgba(255,209,102,0.32)', 6, null);
+        strokeShape(s, '#ffd166', 2.2, [6, 4]);
+      }
+      const b = selectionBounds();
+      if (b) {
+        if (selected.length > 1) {
+          const pad = 5 / k;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255,209,102,0.55)';
+          ctx.lineWidth = 1.2 / k;
+          ctx.setLineDash([5 / k, 4 / k]);
+          ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+          ctx.restore();
+        }
+        const hs = 4 / k;
+        ctx.fillStyle = '#ffd166';
+        ctx.strokeStyle = 'rgba(7,11,24,0.9)';
+        ctx.lineWidth = 1.2 / k;
+        for (const [px, py] of [
+          [b.x, b.y],
+          [b.x + b.w, b.y],
+          [b.x, b.y + b.h],
+          [b.x + b.w, b.y + b.h],
+        ]) {
+          ctx.beginPath();
+          ctx.rect(px - hs, py - hs, hs * 2, hs * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
 
@@ -670,6 +805,23 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         ctx.fillStyle = first && pts.length >= 3 ? '#ffd166' : '#5eead4';
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 框选矩形
+    if (drag && drag.type === 'marquee' && drag.moved) {
+      const x0 = Math.min(drag.startWX, drag.curWX);
+      const y0 = Math.min(drag.startWY, drag.curWY);
+      const x1 = Math.max(drag.startWX, drag.curWX);
+      const y1 = Math.max(drag.startWY, drag.curWY);
+      ctx.save();
+      ctx.fillStyle = 'rgba(94,234,212,0.10)';
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.strokeStyle = '#5eead4';
+      ctx.lineWidth = 1.6 / k;
+      ctx.setLineDash([7 / k, 5 / k]);
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
     }
 
     // 地图边框
@@ -697,8 +849,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     const i = pick(wx, wy);
     if (i < 0) return false;
     doc.solids.splice(i, 1);
-    if (selected === i) selected = -1;
-    else if (selected > i) selected--;
+    selected = selected.filter((k) => k !== i).map((k) => (k > i ? k - 1 : k));
     hover = -1;
     return true;
   }
@@ -748,6 +899,65 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     }
   }
 
+  // ---------- 复制 / 粘贴 ----------
+  function copySelection() {
+    if (!doc) return false;
+    cleanSelection();
+    if (selected.length === 0) {
+      toast('先选中要复制的图形');
+      return false;
+    }
+    const shapes = selected.map((i) => JSON.parse(JSON.stringify(doc.solids[i])));
+    const bounds = unionBounds(shapes);
+    clipboard = { shapes, bounds };
+    pasteCount = 0;
+    toast(`已复制 ${shapes.length} 个图形`);
+    return true;
+  }
+
+  function pasteClipboard() {
+    if (!doc) return false;
+    if (!clipboard || clipboard.shapes.length === 0) {
+      toast('剪贴板是空的，先选中图形按 Ctrl+C 复制');
+      return false;
+    }
+    const shapes = clipboard.shapes;
+    if (doc.solids.length + shapes.length > MAX_SOLIDS) {
+      toast(`一张地图最多 ${MAX_SOLIDS} 个图形，放不下这次粘贴`);
+      return false;
+    }
+    const b = clipboard.bounds;
+    pasteCount++;
+    let dx = PASTE_STEP * pasteCount;
+    let dy = PASTE_STEP * pasteCount;
+    // 右下放不下时改往左上错开，最后再整体夹回地图内
+    if (b.x + b.w + dx > doc.w) dx = -PASTE_STEP * pasteCount;
+    if (b.y + b.h + dy > doc.h) dy = -PASTE_STEP * pasteCount;
+    if (b.w <= doc.w) dx = clamp(b.x + dx, 0, doc.w - b.w) - b.x;
+    else dx = -b.x;
+    if (b.h <= doc.h) dy = clamp(b.y + dy, 0, doc.h - b.h) - b.y;
+    else dy = -b.y;
+
+    const newIndices = [];
+    for (const s of shapes) {
+      const c = JSON.parse(JSON.stringify(s));
+      translateShape(c, dx, dy);
+      const v = validateShape(c);
+      if (!v) continue;
+      doc.solids.push(v);
+      newIndices.push(doc.solids.length - 1);
+    }
+    if (newIndices.length === 0) {
+      toast('粘贴失败：图形超出地图范围');
+      return false;
+    }
+    selected = newIndices;
+    hover = -1;
+    commit();
+    toast(`已粘贴 ${newIndices.length} 个图形`);
+    return true;
+  }
+
   // ---------- 鼠标交互 ----------
   function mouseWorld(e) {
     const r = canvas.getBoundingClientRect();
@@ -761,44 +971,99 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (el.coords) el.coords.textContent = `x ${Math.round(mouseWX)}, y ${Math.round(mouseWY)}`;
   }
 
+  function startMoveDrag(indices, m) {
+    const orig = indices.map((i) => JSON.parse(JSON.stringify(doc.solids[i])));
+    drag = {
+      type: 'move',
+      button: 0,
+      indices: indices.slice(),
+      orig,
+      bounds: unionBounds(orig),
+      startWX: m.wx,
+      startWY: m.wy,
+      appliedX: 0,
+      appliedY: 0,
+      moved: false,
+    };
+  }
+
+  function startMarquee(m, additive) {
+    // 没有按 Ctrl 的框选：从空选择开始；按住 Ctrl 拖框是在已选基础上加选
+    const base = additive ? selected.filter((i) => doc.solids[i]).slice() : [];
+    if (!additive) selected = [];
+    drag = {
+      type: 'marquee',
+      button: 0,
+      startWX: m.wx,
+      startWY: m.wy,
+      curWX: m.wx,
+      curWY: m.wy,
+      base,
+      moved: false,
+    };
+  }
+
   function onCanvasMouseDown(e) {
     if (!isOpen || !doc) return;
-    disarm();
     const m = mouseWorld(e);
     mouseWX = m.wx;
     mouseWY = m.wy;
     mouseInside = true;
-    // 中键 或 空格+左键：平移
-    if (e.button === 1 || (e.button === 0 && spaceDown)) {
+
+    // 中键：平移画布
+    if (e.button === 1) {
       e.preventDefault();
-      drag = { type: 'pan', startCX: e.clientX, startCY: e.clientY, camX: cam.x, camY: cam.y };
+      disarm();
+      drag = { type: 'pan', button: 1, startCX: e.clientX, startCY: e.clientY, camX: cam.x, camY: cam.y };
       atFit = false;
       updateUI();
+      return;
+    }
+    // 右键：按住拖动平移画布（没拖动就松开时，多边形撤一点 / 选择工具取消选中）
+    if (e.button === 2) {
+      e.preventDefault();
+      disarm();
+      drag = { type: 'rpan', button: 2, startCX: e.clientX, startCY: e.clientY, camX: cam.x, camY: cam.y, moved: false };
       return;
     }
     if (e.button !== 0) return;
     e.preventDefault();
 
+    // 空格 + 左键：平移画布
+    if (spaceDown) {
+      disarm();
+      drag = { type: 'pan', button: 0, startCX: e.clientX, startCY: e.clientY, camX: cam.x, camY: cam.y };
+      atFit = false;
+      updateUI();
+      return;
+    }
+
+    disarm();
+
     if (tool === 'select') {
       const hit = pick(m.wx, m.wy);
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl) {
+        // Ctrl + 左键：点中图形加选 / 减选；点空白处则可拖出加选框
+        if (hit >= 0) {
+          if (isSelected(hit)) selected = selected.filter((i) => i !== hit);
+          else selected = [...selected, hit].sort((a, b) => a - b);
+          updateUI();
+          scheduleDraw();
+        } else {
+          startMarquee(m, true);
+          updateUI();
+          scheduleDraw();
+        }
+        return;
+      }
       if (hit >= 0) {
-        const s = doc.solids[hit];
-        selected = hit;
-        drag = {
-          type: 'move',
-          index: hit,
-          startWX: m.wx,
-          startWY: m.wy,
-          orig: JSON.parse(JSON.stringify(s)),
-          bounds: shapeBounds(s),
-          appliedX: 0,
-          appliedY: 0,
-          moved: false,
-        };
+        // 点中已选中的图形：保留多选并整体拖动；点中未选中的图形：只选中它再拖动
+        if (!isSelected(hit)) selected = [hit];
+        startMoveDrag(selected.slice(), m);
       } else {
-        selected = -1;
-        drag = { type: 'pan', startCX: e.clientX, startCY: e.clientY, camX: cam.x, camY: cam.y };
-        atFit = false;
+        // 空白处按住左键：拖出矩形选框
+        startMarquee(m, false);
       }
       updateUI();
       scheduleDraw();
@@ -807,7 +1072,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
 
     if (tool === 'rect' || tool === 'ellipse') {
       const p = snapPoint(m.wx, m.wy);
-      drag = { type: tool, startX: p.x, startY: p.y, curX: p.x, curY: p.y, shift: e.shiftKey };
+      drag = { type: tool, button: 0, startX: p.x, startY: p.y, curX: p.x, curY: p.y, shift: e.shiftKey };
       scheduleDraw();
       return;
     }
@@ -831,13 +1096,31 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     }
 
     if (tool === 'eraser') {
-      drag = { type: 'erase', changed: false };
+      drag = { type: 'erase', button: 0, changed: false };
       if (eraseAt(m.wx, m.wy)) {
         drag.changed = true;
         updateUI();
         scheduleDraw();
       }
       return;
+    }
+  }
+
+  function updateMarqueeSelection(d) {
+    const x0 = Math.min(d.startWX, d.curWX);
+    const y0 = Math.min(d.startWY, d.curWY);
+    const x1 = Math.max(d.startWX, d.curWX);
+    const y1 = Math.max(d.startWY, d.curWY);
+    const next = new Set(d.base);
+    if (d.moved) {
+      for (let i = 0; i < doc.solids.length; i++) {
+        if (boundsInside(shapeBounds(doc.solids[i]), x0, y0, x1, y1)) next.add(i);
+      }
+    }
+    const arr = [...next].sort((a, b) => a - b);
+    if (arr.length !== selected.length || arr.some((v, i) => v !== selected[i])) {
+      selected = arr;
+      updateUI();
     }
   }
 
@@ -855,24 +1138,55 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         cam.y = drag.camY - (e.clientY - drag.startCY) / cam.zoom;
         clampCam();
         scheduleDraw();
+      } else if (drag.type === 'rpan') {
+        const dxs = e.clientX - drag.startCX;
+        const dys = e.clientY - drag.startCY;
+        if (!drag.moved && Math.hypot(dxs, dys) >= PAN_THRESHOLD) {
+          drag.moved = true;
+          atFit = false;
+          canvas.style.cursor = 'grabbing';
+        }
+        if (drag.moved) {
+          cam.x = drag.camX - dxs / cam.zoom;
+          cam.y = drag.camY - dys / cam.zoom;
+          clampCam();
+          scheduleDraw();
+        }
       } else if (drag.type === 'move') {
         const rawDx = m.wx - drag.startWX;
         const rawDy = m.wy - drag.startWY;
         const b = drag.bounds;
         let tx = snapOn ? Math.round((b.x + rawDx) / GRID) * GRID - b.x : rawDx;
         let ty = snapOn ? Math.round((b.y + rawDy) / GRID) * GRID - b.y : rawDy;
-        tx = clamp(tx, -b.x, doc.w - b.x - b.w);
-        ty = clamp(ty, -b.y, doc.h - b.y - b.h);
+        const minTx = Math.min(0, -b.x);
+        const maxTx = Math.max(minTx, doc.w - b.x - b.w);
+        const minTy = Math.min(0, -b.y);
+        const maxTy = Math.max(minTy, doc.h - b.y - b.h);
+        tx = clamp(tx, minTx, maxTx);
+        ty = clamp(ty, minTy, maxTy);
         if (tx !== drag.appliedX || ty !== drag.appliedY) {
-          const ns = JSON.parse(JSON.stringify(drag.orig));
-          translateShape(ns, tx, ty);
-          doc.solids[drag.index] = ns;
+          for (let k = 0; k < drag.indices.length; k++) {
+            const ns = JSON.parse(JSON.stringify(drag.orig[k]));
+            translateShape(ns, tx, ty);
+            doc.solids[drag.indices[k]] = ns;
+          }
           drag.appliedX = tx;
           drag.appliedY = ty;
           drag.moved = true;
           updateUI();
           scheduleDraw();
         }
+      } else if (drag.type === 'marquee') {
+        drag.curWX = m.wx;
+        drag.curWY = m.wy;
+        if (!drag.moved) {
+          const s = toScreen(drag.startWX, drag.startWY);
+          const sx = e.clientX - canvas.getBoundingClientRect().left;
+          const sy = e.clientY - canvas.getBoundingClientRect().top;
+          if (Math.hypot(s.x - sx, s.y - sy) >= PAN_THRESHOLD) drag.moved = true;
+        }
+        updateMarqueeSelection(drag);
+        scheduleDraw();
       } else if (drag.type === 'rect' || drag.type === 'ellipse') {
         const p = snapPoint(m.wx, m.wy);
         drag.curX = p.x;
@@ -889,7 +1203,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       return;
     }
 
-    // 未拖拽：悬停高亮与光标
+    // 未拖拽：悬停高亮与光标（Ctrl 悬停时提示可加选 / 减选）
     const h = tool === 'select' || tool === 'eraser' ? pick(m.wx, m.wy) : -1;
     if (h !== hover) {
       hover = h;
@@ -928,8 +1242,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       if (d.moved) {
         if (commitMove === false) {
           // 取消拖拽（Esc / 失焦）：回到原位
-          doc.solids[d.index] = d.orig;
-          selected = d.index;
+          for (let k = 0; k < d.indices.length; k++) doc.solids[d.indices[k]] = d.orig[k];
+          selected = d.indices.slice();
           updateUI();
           scheduleDraw();
         } else {
@@ -948,15 +1262,42 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       } else {
         finishDrawShape(d);
       }
+    } else if (d.type === 'marquee') {
+      updateUI();
+      scheduleDraw();
     } else {
+      // pan 等
+      updateUI();
       scheduleDraw();
     }
     if (doc) updateUI();
   }
 
+  // 右键没有拖动就松开：多边形撤一点；选择工具取消选中
+  function finishRightPan() {
+    const moved = drag ? drag.moved : false;
+    drag = null;
+    if (!moved) {
+      if (tool === 'poly' && poly) {
+        popPolyPoint();
+        return;
+      }
+      if (tool === 'select') {
+        selected = [];
+        hover = -1;
+      }
+    }
+    updateUI();
+    scheduleDraw();
+  }
+
   function onWindowMouseUp(e) {
     if (!isOpen || !drag) return;
-    if (e && e.button !== undefined && e.button !== 0 && e.button !== 1) return;
+    if (e && e.button !== undefined && e.button !== drag.button) return;
+    if (drag.type === 'rpan') {
+      finishRightPan();
+      return;
+    }
     finishDrag(true);
   }
 
@@ -978,25 +1319,23 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   function onContextMenu(e) {
     if (!isOpen) return;
     e.preventDefault();
-    if (tool === 'poly' && poly) {
-      popPolyPoint();
-    } else if (tool === 'select' && selected >= 0) {
-      selected = -1;
-      updateUI();
-      scheduleDraw();
-    }
   }
 
   // ---------- 键盘 ----------
   function nudge(dx, dy, e) {
-    if (!doc || selected < 0 || selected >= doc.solids.length) return;
+    if (!doc) return;
+    cleanSelection();
+    const b = selectionBounds();
+    if (selected.length === 0 || !b) return;
     e.preventDefault();
-    const s = doc.solids[selected];
-    const b = shapeBounds(s);
-    const mx = clamp(dx, -b.x, doc.w - b.x - b.w);
-    const my = clamp(dy, -b.y, doc.h - b.y - b.h);
+    const minMx = Math.min(0, -b.x);
+    const maxMx = Math.max(minMx, doc.w - b.x - b.w);
+    const minMy = Math.min(0, -b.y);
+    const maxMy = Math.max(minMy, doc.h - b.y - b.h);
+    const mx = clamp(dx, minMx, maxMx);
+    const my = clamp(dy, minMy, maxMy);
     if (mx === 0 && my === 0) return;
-    translateShape(s, mx, my);
+    for (const i of selected) translateShape(doc.solids[i], mx, my);
     commit();
   }
 
@@ -1011,16 +1350,38 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.code === 'KeyZ') {
       e.preventDefault();
+      if (drag) return;
       if (e.shiftKey) redo();
       else undo();
       return;
     }
     if (ctrl && e.code === 'KeyY') {
       e.preventDefault();
+      if (drag) return;
       redo();
       return;
     }
+    if (ctrl && e.code === 'KeyC') {
+      e.preventDefault();
+      if (!drag) copySelection();
+      return;
+    }
+    if (ctrl && e.code === 'KeyV') {
+      e.preventDefault();
+      if (!drag) pasteClipboard();
+      return;
+    }
     if (ctrl || e.altKey) return;
+
+    // WASD：按住平移画布
+    if (PAN_SET.has(e.code)) {
+      e.preventDefault();
+      if (!panKeys[e.code]) {
+        panKeys[e.code] = true;
+        ensurePan();
+      }
+      return;
+    }
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -1028,12 +1389,15 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       return;
     }
 
+    // 数字 1-5 切换工具：1 选择 / 2 矩形 / 3 椭圆 / 4 多边形 / 5 橡皮擦
+    const tk = TOOL_BY_KEY[e.code];
+    if (tk) {
+      e.preventDefault();
+      setTool(tk);
+      return;
+    }
+
     switch (e.code) {
-      case 'KeyV': setTool('select'); break;
-      case 'KeyR': setTool('rect'); break;
-      case 'KeyE': setTool('ellipse'); break;
-      case 'KeyP': setTool('poly'); break;
-      case 'KeyX': setTool('eraser'); break;
       case 'Delete':
         e.preventDefault();
         if (poly) popPolyPoint();
@@ -1043,7 +1407,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         if (poly) {
           e.preventDefault();
           popPolyPoint();
-        } else if (selected >= 0) {
+        } else if (selected.length > 0) {
           e.preventDefault();
           deleteSelected();
         }
@@ -1054,7 +1418,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         } else if (drag) {
           finishDrag(false);
         } else {
-          selected = -1;
+          selected = [];
           hover = -1;
           updateUI();
           scheduleDraw();
@@ -1076,10 +1440,23 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
 
   function onKeyUp(e) {
     if (e.code === 'Space') spaceDown = false;
+    if (PAN_SET.has(e.code)) {
+      panKeys[e.code] = false;
+      if (!panAny()) stopPan();
+    }
   }
+
   function onWindowBlur() {
     spaceDown = false;
-    if (drag) finishDrag(true);
+    stopPan();
+    if (!drag) return;
+    if (drag.type === 'pan' || drag.type === 'rpan' || drag.type === 'marquee') {
+      drag = null;
+      updateUI();
+      scheduleDraw();
+    } else {
+      finishDrag(true);
+    }
   }
 
   // ---------- 顶部动作 ----------
@@ -1109,6 +1486,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     doc.solids = saved.solids;
     savedSig = sig();
     el.name.value = doc.name;
+    cleanSelection();
+    hover = -1;
     resetHistory();
     refreshList();
     updateUI();
@@ -1117,6 +1496,73 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     else if (wasNew) toast(`已保存「${doc.name}」到本地`);
     else toast(`已保存「${doc.name}」`);
     return saved;
+  }
+
+  function safeFileName(name) {
+    const base = String(name || '').replace(/\s+/g, ' ').trim() || '未命名地图';
+    return base.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || '未命名地图';
+  }
+
+  // 导出为 .json 文件下载到本机（不依赖浏览器本地存储，可备份 / 分享 / 再导入）
+  function doExport() {
+    if (!doc) return null;
+    if (doc.solids.length === 0) {
+      toast('地图是空的，先画点图形再导出');
+      return null;
+    }
+    const name = (doc.name || '').trim() || '未命名地图';
+    const json = store.serializeMapFile({ name, w: doc.w, h: doc.h, solids: doc.solids });
+    const filename = `${safeFileName(name)}.json`;
+    try {
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) {
+      toast('导出失败：当前浏览器不支持文件下载');
+      return null;
+    }
+    toast(`已导出地图文件「${filename}」`);
+    return filename;
+  }
+
+  function pickImportFile() {
+    if (!el.file) return;
+    el.file.value = '';
+    el.file.click();
+  }
+
+  async function onFilePicked(e) {
+    const f = e.target.files && e.target.files[0];
+    if (el.file) el.file.value = '';
+    if (!f || !isOpen) return;
+    let text = '';
+    try {
+      text = await f.text();
+    } catch (err) {
+      toast('读取文件失败');
+      return;
+    }
+    if (!isOpen) return;
+    const res = store.parseMapFile(text);
+    if (!res.ok) {
+      toast(`导入失败：${res.error}`);
+      return;
+    }
+    loadDef(res.def, { asNew: true });
+    atFit = true;
+    fitView();
+    updateTip();
+    updateUI();
+    refreshList();
+    scheduleDraw();
+    toast(`已导入「${doc.name}」，点「保存」或「使用当前地图」应用`);
   }
 
   function handleUseClick() {
@@ -1180,6 +1626,14 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   el.redo.addEventListener('click', redo);
   el.del.addEventListener('click', deleteSelected);
   el.save.addEventListener('click', doSave);
+  if (el.exportBtn) el.exportBtn.addEventListener('click', doExport);
+  if (el.importBtn) {
+    el.importBtn.addEventListener('click', () => {
+      if (isDirty()) armClick(el.importBtn, '确认导入，放弃修改', pickImportFile);
+      else pickImportFile();
+    });
+  }
+  if (el.file) el.file.addEventListener('change', onFilePicked);
   el.use.addEventListener('click', handleUseClick);
   el.home.addEventListener('click', () => {
     if (isDirty()) armClick(el.home, '确认返回，放弃修改', leaveToHome);
@@ -1267,10 +1721,9 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (!isOpen) return;
     isOpen = false;
     disarm();
+    stopPan();
     cancelPoly();
-    if (drag) {
-      drag = null;
-    }
+    if (drag) drag = null;
     spaceDown = false;
     root.hidden = true;
     document.body.classList.remove('in-editor');
@@ -1293,7 +1746,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     getState: () => ({
       tool,
       mat,
-      selected,
+      selected: selected.slice(),
+      selectedCount: selected.length,
       hover,
       snap: snapOn,
       solids: doc ? doc.solids.length : 0,
@@ -1301,10 +1755,17 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       dirty: isDirty(),
       undo: hIndex,
       redo: history.length - 1 - hIndex,
+      clipboard: clipboard ? clipboard.shapes.length : 0,
+      polyPoints: poly ? poly.points.length : 0,
+      panning: panAny(),
+      drag: drag ? drag.type : null,
     }),
     setTool,
     setMat,
     undo,
     redo,
+    copy: copySelection,
+    paste: pasteClipboard,
+    exportFile: doExport,
   };
 }
