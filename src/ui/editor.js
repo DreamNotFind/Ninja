@@ -122,7 +122,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   let pasteCount = 0;
   let spaceDown = false;
   let shiftDown = false;
-  let drawer = null; // 右侧展开的素材抽屉：null | 'bg' | 'mat' | 'prop'
+  let drawer = null; // 左侧栏右侧展开的素材抽屉：null | 'bg' | 'mat' | 'prop'
   const pickerShown = { bg: null, mat: null, prop: null }; // 入口缩略图缓存，避免每次 updateUI 重画
   let armed = null; // 顶部/列表按钮的二次确认
   const panKeys = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };

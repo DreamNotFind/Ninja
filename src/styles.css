@@ -1480,11 +1480,11 @@ body.in-home #home { display: flex; }
 .ed-picker-arrow { flex: none; font-style: normal; font-size: 15px; line-height: 1; color: rgba(170, 188, 240, 0.5); transition: transform 0.15s ease; }
 .ed-picker.active .ed-picker-arrow { transform: rotate(90deg); color: #5eead4; }
 
-/* 素材抽屉：在画布右侧展开 */
+/* 素材抽屉：紧贴左侧栏的右边展开（覆盖在画布左上区域） */
 .ed-drawer {
   position: absolute;
   top: 12px;
-  right: 12px;
+  left: 10px;
   bottom: 56px;
   width: min(348px, calc(100% - 24px));
   display: flex;
@@ -1500,7 +1500,7 @@ body.in-home #home { display: flex; }
 }
 .ed-drawer[hidden] { display: none; }
 @keyframes edDrawerIn {
-  from { opacity: 0; transform: translateX(10px); }
+  from { opacity: 0; transform: translateX(-10px); }
   to { opacity: 1; transform: translateX(0); }
 }
 .ed-drawer-head {
