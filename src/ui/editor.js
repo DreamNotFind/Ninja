@@ -1,7 +1,8 @@
 // 地图编辑器：在画布上绘制矩形 / 椭圆 / 多边形 / 模型 / 橡皮擦，选择（框选、Ctrl 多选、整体拖动、复制粘贴），
 // 材质（暗 / 亮 15 种）、背景主题（暗 / 亮 8 种）、装饰模型（12 种，不碰撞）、地图尺寸档位，
 // 撤销重做，保存到本地（mapstore）、导出 / 导入 .json 文件、加载、删除、设为当前并使用。
-// 渲染直接复用游戏里的 drawSolid / drawProp / drawBackdrop，保证编辑器所见即游戏所得。
+// 左侧栏只放「背景 / 材质 / 模型」三个入口，点击后在画布右侧展开素材抽屉。
+// 编辑器里的模型以 50% 透明度绘制（游戏内不透明）；渲染直接复用 drawSolid / drawProp / drawBackdrop，所见即所得。
 import { clamp } from '../core/math.js';
 import { MATERIALS, getMaterial } from '../game/materials.js';
 import { BACKGROUNDS, getBackground, normalizeBackground } from '../game/backgrounds.js';
@@ -26,16 +27,24 @@ const PAN_THRESHOLD = 3; // 右键移动超过多少屏幕像素才算拖动平�
 const PASTE_STEP = 40; // Ctrl+V 每次粘贴的错开距离
 const BG_DRAW_TIME = 1.6; // 编辑器里模型 / 背景的静态动画时刻
 const BG_PICK_TIME = 1.2;
+const PROP_EDITOR_ALPHA = 0.5; // 编辑器里模型的显示透明度（游戏内不透明）
+
+// 左侧三个素材入口 → 右侧抽屉
+const PICKERS = {
+  bg: { title: '背景主题', sub: '点击切换地图背景（暗色系 / 亮色系共 8 套，可撤销）' },
+  mat: { title: '材质', sub: '选择画笔材质（暗色 9 种 / 亮色 6 种）；选择工具下点选会把选中图形换成该材质' },
+  prop: { title: '装饰模型', sub: '选择后自动切到模型工具，点击画布放置（Shift 翻转）；新模型以 50% 透明度显示，游戏内不透明，不参与碰撞' },
+};
 
 const TOOL_NAMES = { select: '选择', rect: '矩形', ellipse: '椭圆', poly: '多边形', prop: '模型', eraser: '橡皮擦' };
 const SHAPE_NAMES = { rect: '矩形', ellipse: '椭圆', poly: '多边形' };
 const TOOL_TIPS = {
-  select: '左键点选并拖动图形或模型；空白处按住左键拖出选框，选中矩形内的对象；Ctrl+左键加选 / 减选；Ctrl+C 复制、Ctrl+V 粘贴；选中模型按 F 水平翻转；右键拖动平移画布；方向键微调（Shift 10px）；Delete 删除。',
-  rect: '按住左键拖出矩形（Shift 正方形），松开完成。右键拖动平移画布。',
-  ellipse: '按住左键拖出外接矩形，松开得到椭圆 / 圆（Shift 正圆）。右键拖动平移画布。',
-  poly: '左键逐点添加；点回起点、双击或回车闭合；右键（未拖动时）/ Backspace 撤回一点；Esc 取消；按住右键拖动平移画布。',
-  prop: '左键在画布上放置当前模型（装饰，不参与碰撞）；按住 Shift 放置为水平翻转；在左侧「模型」面板切换类型。右键拖动平移画布。',
-  eraser: '点中或按住划过图形 / 模型即可删除（可撤销）。右键拖动平移画布。',
+  select: '点选 / 拖动对象，空白处拖框多选，Ctrl+左键加减选；F 翻转模型；右键拖动平移。',
+  rect: '按住左键拖出矩形（Shift 正方形）。',
+  ellipse: '按住左键拖出外接矩形得到椭圆（Shift 正圆）。',
+  poly: '逐点左键添加；点起点 / 双击 / 回车闭合；右键或 Backspace 退一点；Esc 取消。',
+  prop: '左键放置模型（Shift 翻转，游戏中不透明）；点击左侧「模型」换类型。',
+  eraser: '点中或按住划过图形 / 模型即可删除（可撤销）。',
 };
 const TOOL_BY_KEY = {
   Digit1: 'select', Digit2: 'rect', Digit3: 'ellipse', Digit4: 'poly', Digit5: 'eraser', Digit6: 'prop',
@@ -79,7 +88,19 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     info: document.getElementById('ed-info'),
     list: document.getElementById('ed-list'),
     count: document.getElementById('ed-count'),
+    pickers: root.querySelector('.ed-pickers'),
+    curBg: document.getElementById('ed-cur-bg'),
+    curBgName: document.getElementById('ed-cur-bg-name'),
+    curMat: document.getElementById('ed-cur-mat'),
+    curMatName: document.getElementById('ed-cur-mat-name'),
+    curProp: document.getElementById('ed-cur-prop'),
+    curPropName: document.getElementById('ed-cur-prop-name'),
+    drawer: document.getElementById('ed-drawer'),
+    drawerTitle: document.getElementById('ed-drawer-title'),
+    drawerSub: document.getElementById('ed-drawer-sub'),
+    drawerClose: document.getElementById('ed-drawer-close'),
   };
+  const drawerPanes = el.drawer ? [...el.drawer.querySelectorAll('[data-pane]')] : [];
 
   // ---------- 状态 ----------
   let isOpen = false;
@@ -101,6 +122,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   let pasteCount = 0;
   let spaceDown = false;
   let shiftDown = false;
+  let drawer = null; // 右侧展开的素材抽屉：null | 'bg' | 'mat' | 'prop'
+  const pickerShown = { bg: null, mat: null, prop: null }; // 入口缩略图缓存，避免每次 updateUI 重画
   let armed = null; // 顶部/列表按钮的二次确认
   const panKeys = { KeyW: false, KeyA: false, KeyS: false, KeyD: false };
   let panRaf = 0;
@@ -590,18 +613,98 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     armed = null;
   }
 
+  // ---------- 素材入口（左栏）与右侧抽屉 ----------
+  function syncDrawer() {
+    if (!el.drawer) return;
+    el.drawer.hidden = !drawer;
+    for (const p of drawerPanes) p.hidden = p.dataset.pane !== drawer;
+    if (el.pickers) {
+      for (const b of el.pickers.querySelectorAll('.ed-picker')) {
+        const on = b.dataset.picker === drawer;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-expanded', String(on));
+      }
+    }
+    if (drawer && PICKERS[drawer]) {
+      if (el.drawerTitle) el.drawerTitle.textContent = PICKERS[drawer].title;
+      if (el.drawerSub) el.drawerSub.textContent = PICKERS[drawer].sub;
+      const body = el.drawer.querySelector('.ed-drawer-body');
+      if (body) body.scrollTop = 0;
+    }
+  }
+
+  // 点击左侧「背景 / 材质 / 模型」：再点一次同一个按钮收起；点别的切换抽屉内容
+  function openDrawer(kind) {
+    if (!PICKERS[kind]) return;
+    drawer = drawer === kind ? null : kind;
+    syncDrawer();
+    if (drawer && el.drawer) {
+      const active = el.drawer.querySelector(`[data-pane="${drawer}"] .active`);
+      if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function closeDrawer() {
+    if (!drawer) return;
+    drawer = null;
+    syncDrawer();
+  }
+
+  // 刷新左栏三个入口的当前缩略图与名称（仅在变化时重画）
+  function updatePickers() {
+    if (!doc) return;
+    if (pickerShown.bg !== doc.bg && el.curBg) {
+      pickerShown.bg = doc.bg;
+      const c = el.curBg.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, el.curBg.width, el.curBg.height);
+      c.save();
+      c.scale(2, 2);
+      drawBackdrop(c, { cssW: 48, cssH: 34 }, { x: 1800, y: 1200 }, BG_PICK_TIME, bgStateFor(doc.bg));
+      c.restore();
+      if (el.curBgName) el.curBgName.textContent = getBackground(doc.bg).name;
+    }
+    if (pickerShown.mat !== mat && el.curMat) {
+      pickerShown.mat = mat;
+      const m = getMaterial(mat);
+      const c = el.curMat.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, el.curMat.width, el.curMat.height);
+      c.save();
+      c.scale(2, 2);
+      c.fillStyle = m.tone === 'light' ? '#1c2748' : '#0b1126';
+      c.fillRect(0, 0, 48, 34);
+      drawSolid(c, { shape: 'rect', mat: m.id, x: 3, y: 4, w: 42, h: 26 }, { strokeScale: 0.8 });
+      c.restore();
+      if (el.curMatName) el.curMatName.textContent = m.name;
+    }
+    if (pickerShown.prop !== propType && el.curProp) {
+      pickerShown.prop = propType;
+      const p = getProp(propType) || getProp(DEFAULT_PROP);
+      const c = el.curProp.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, el.curProp.width, el.curProp.height);
+      c.save();
+      c.scale(2, 2);
+      drawPropIcon(c, p.id, 48, 34, BG_DRAW_TIME, { pad: 2 });
+      c.restore();
+      if (el.curPropName) el.curPropName.textContent = p.name;
+    }
+  }
+
   function updateTip() {
     if (!el.tip) return;
     const cur = getProp(propType) || getProp(DEFAULT_PROP);
     const extra = tool === 'prop' ? `当前模型：<b>${cur.name}</b> · ` : '';
     el.tip.innerHTML =
       `<b>${TOOL_NAMES[tool]}</b> ${TOOL_TIPS[tool]}<br/>` +
-      `${extra}数字 1-6 切换工具 · WASD / 右键拖动平移 · 滚轮缩放 · 吸附 ${GRID}px · Ctrl+Z / Ctrl+Y 撤销重做`;
+      `<span class="ed-tip-keys">${extra}1-6 切工具 · WASD / 右键平移 · 滚轮缩放 · 吸附 ${GRID}px · Ctrl+Z / Y 撤销重做</span>`;
   }
 
   function updateUI() {
     if (!doc) return;
     cleanSelection();
+    updatePickers();
     // 保存状态
     const dirty = isDirty();
     if (dirty) {
@@ -712,6 +815,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     const p = getProp(id);
     if (!p) return;
     propType = p.id;
+    // 从抽屉里选了模型就收起抽屉，方便直接回到画布放置
+    if (drawer === 'prop') closeDrawer();
     if (tool !== 'prop') setTool('prop');
     else {
       updateTip();
@@ -1045,11 +1150,11 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       drawSolid(ctx, s, { strokeScale });
     }
 
-    // 装饰模型（画在地形之上，与游戏内一致）
+    // 装饰模型（画在地形之上，与游戏内一致；编辑器中统一 50% 透明度，便于看清遮挡关系）
     for (let i = 0; i < doc.props.length; i++) {
       const pr = doc.props[i];
       if (pr.x + 180 < vx0 || pr.x - 180 > vx1 || pr.y + 20 < vy0 || pr.y - 260 > vy1) continue;
-      drawProp(ctx, pr, BG_DRAW_TIME);
+      drawProp(ctx, pr, BG_DRAW_TIME, { alpha: PROP_EDITOR_ALPHA });
     }
 
     // 悬停轮廓
@@ -1121,7 +1226,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (tool === 'prop' && !drag && mouseInside) {
       const p = snapPoint(mouseWX, mouseWY);
       const ghost = { type: propType, x: p.x, y: p.y, flip: shiftDown };
-      drawProp(ctx, ghost, BG_DRAW_TIME, { alpha: 0.55 });
+      drawProp(ctx, ghost, BG_DRAW_TIME, { alpha: PROP_EDITOR_ALPHA });
       drawPropBox(propBounds(ghost), 'rgba(94,234,212,0.75)', 1.6, [6, 4]);
     }
 
@@ -1884,7 +1989,9 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         }
         break;
       case 'Escape':
-        if (poly) {
+        if (drawer) {
+          closeDrawer();
+        } else if (poly) {
           cancelPoly();
         } else if (drag) {
           finishDrag(false);
@@ -2094,6 +2201,21 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   buildProps();
   buildSizePicker();
 
+  if (el.pickers) {
+    el.pickers.addEventListener('click', (e) => {
+      const b = e.target.closest('.ed-picker');
+      if (!b) return;
+      openDrawer(b.dataset.picker);
+      if (b.blur) b.blur();
+    });
+  }
+  if (el.drawerClose) {
+    el.drawerClose.addEventListener('click', () => {
+      closeDrawer();
+      if (el.drawerClose.blur) el.drawerClose.blur();
+    });
+  }
+
   el.tools.addEventListener('click', (e) => {
     const b = e.target.closest('.ed-tool');
     if (b) setTool(b.dataset.tool);
@@ -2204,6 +2326,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     isOpen = true;
     root.hidden = false;
     document.body.classList.add('in-editor');
+    syncDrawer();
     resizeCanvas();
     if (!doc || !isDirty()) {
       openMap(store.getCurrentId());
@@ -2228,6 +2351,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     cancelPoly();
     if (drag) drag = null;
     spaceDown = false;
+    closeDrawer();
     root.hidden = true;
     document.body.classList.remove('in-editor');
     if (rafId) {
@@ -2269,6 +2393,8 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       polyPoints: poly ? poly.points.length : 0,
       panning: panAny(),
       drag: drag ? drag.type : null,
+      drawer,
+      propAlpha: PROP_EDITOR_ALPHA,
     }),
     setTool,
     setMat,

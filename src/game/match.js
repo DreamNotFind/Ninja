@@ -4,7 +4,7 @@ import { clamp } from '../core/math.js';
 import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone } from './player.js';
 import { WEAPONS } from './weapons.js';
 import { raycastSolids, raycastPlayers } from './combat.js';
-import { createBotState, updateBot } from './bot.js';
+import { createBotState, updateBot, getBotSkill, DEFAULT_BOT_SKILL } from './bot.js';
 import {
   initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, switchSlot, swapSlot,
 } from './loadout.js';
@@ -39,7 +39,8 @@ const NEUTRAL_CTL = {
   crouch: false, prone: false, jet: false,
 };
 
-export function createMatch(world) {
+export function createMatch(world, opts = {}) {
+  const botSkill = getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL);
   const match = {
     world,
     time: 0,
@@ -49,6 +50,7 @@ export function createMatch(world) {
     nextId: 1,
     local: null,
     bot: null,
+    botSkill: botSkill.id, // 人机实力档位（'easy'|'normal'|'hard'|'master'），设置面板可改，updateBot 实时读取
     hitMark: 0, // 本地玩家命中敌人的准星反馈剩余时间
     hitMarkMax: 0.2, // 本次命中反馈的总时长（用于动画进度）
     hitKind: 'hit', // 'hit' 普通命中 | 'head' 爆头 | 'kill' 击杀
@@ -72,7 +74,7 @@ export function createMatch(world) {
     x: world.botSpawn.x,
     y: world.botSpawn.y,
   });
-  bot.ai = createBotState();
+  bot.ai = createBotState(botSkill.id);
 
   match.local = hero;
   match.bot = bot;
@@ -623,7 +625,7 @@ function respawnPlayer(match, p) {
   p.recoil = 0;
   p.hitFlash = 0;
   if (p.ai) {
-    p.ai.aggroT = 1.2;
+    p.ai.aggroT = getBotSkill(match.botSkill).aggro;
     p.ai.jumpHold = 0;
     p.ai.stuckT = 0;
     p.ai.flyT = 0;

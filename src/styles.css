@@ -799,6 +799,38 @@ kbd {
   outline-offset: 2px;
 }
 
+/* 人机实力：分段选择 */
+.setting-bot { cursor: default; flex-wrap: wrap; }
+.seg {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: rgba(5, 9, 24, 0.6);
+  border: 1px solid rgba(140, 165, 240, 0.2);
+}
+.seg-btn {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(206, 216, 255, 0.72);
+  font: 600 12.5px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.seg-btn:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.seg-btn.active {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.55);
+  color: #8cf5e6;
+}
+.seg-btn[data-bot="hard"].active { background: rgba(255, 209, 102, 0.14); border-color: rgba(255, 209, 102, 0.55); color: #ffd166; }
+.seg-btn[data-bot="master"].active { background: rgba(255, 93, 112, 0.15); border-color: rgba(255, 93, 112, 0.55); color: #ff8a97; }
+.seg-btn:focus-visible { outline: 2px solid rgba(94, 234, 212, 0.75); outline-offset: 1px; }
+
 .menu-btn {
   margin-top: 18px;
   padding: 9px 16px;
@@ -866,7 +898,7 @@ kbd {
   50% { opacity: 0.62; }
 }
 
-/* 武器库 */
+/* 武器库：与阵亡选枪面板同款卡片总览，悬停才显示详细信息浮层 */
 .menu-sub b {
   color: #5eead4;
   font-weight: 700;
@@ -874,22 +906,22 @@ kbd {
 .armory-groups {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   padding-bottom: 4px;
 }
 .armory-group {
   display: flex;
   flex-direction: column;
+  gap: 7px;
 }
 .armory-group-title {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
-  margin: 0 0 9px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(130, 160, 230, 0.16);
-  font-size: 13px;
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 2px;
   color: #5eead4;
@@ -901,86 +933,69 @@ kbd {
   letter-spacing: 0.3px;
   color: rgba(190, 204, 255, 0.5);
 }
-.armory-desc {
-  margin: 0 0 7px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: rgba(200, 212, 255, 0.68);
+.armory-tile { cursor: default; }
+.armory-tile:hover { transform: translateY(-2px); border-color: rgba(94, 234, 212, 0.55); background: rgba(255, 255, 255, 0.08); }
+.armory-tile.equipped {
+  border-color: #5eead4;
+  background: rgba(94, 234, 212, 0.1);
+  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.35), 0 10px 26px rgba(0, 0, 0, 0.35);
 }
-.armory-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(246px, 1fr));
-  gap: 12px;
-}
-.armory-card {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 14px 13px;
+.armory-tile.equipped .dp-tag { opacity: 1; transform: scale(1); }
+.armory-tile:focus-visible { outline: 2px solid rgba(94, 234, 212, 0.75); outline-offset: 2px; }
+
+/* 武器库悬停详情浮层（不拦截鼠标） */
+.armory-tip {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  width: 312px;
+  max-width: calc(100vw - 20px);
+  padding: 13px 15px 12px;
   border-radius: 14px;
-  border: 1px solid rgba(130, 160, 230, 0.18);
-  background: rgba(255, 255, 255, 0.035);
-  transition: border-color 0.12s ease, background 0.12s ease;
+  background: linear-gradient(160deg, rgba(22, 31, 68, 0.98), rgba(7, 11, 28, 0.99));
+  border: 1px solid rgba(130, 160, 255, 0.32);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(94, 234, 212, 0.06) inset;
+  pointer-events: none;
+  animation: tipIn 0.1s ease-out;
 }
-.armory-card:hover {
-  border-color: rgba(160, 185, 255, 0.36);
-  background: rgba(255, 255, 255, 0.055);
+.armory-tip[hidden] { display: none; }
+@keyframes tipIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-.armory-card.equipped {
-  border-color: rgba(94, 234, 212, 0.55);
-  background: rgba(94, 234, 212, 0.06);
-  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.08) inset;
-}
-.armory-art {
+.armory-tip-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  height: 100px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-bottom: 6px;
-  border-radius: 9px;
-  background:
-    radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--wc, #5eead4) 16%, transparent), transparent 70%),
-    rgba(4, 8, 22, 0.45);
-  border: 1px solid rgba(130, 160, 230, 0.1);
 }
-.armory-art canvas {
-  display: block;
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+.armory-tip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wc, #5eead4);
+  box-shadow: 0 0 8px var(--wc, #5eead4);
+  flex: none;
 }
-.armory-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 7px;
-}
-.armory-head h3 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+.armory-tip-head h3 {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 1.5px;
   color: #f0f3ff;
   white-space: nowrap;
 }
-.armory-head h3::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--wc, #5eead4);
-  box-shadow: 0 0 8px var(--wc, #5eead4);
-  flex: none;
-}
-.armory-type {
+.armory-tip-kind {
   font-size: 10px;
   letter-spacing: 0.5px;
   padding: 2px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
-  color: rgba(200, 212, 255, 0.68);
+  color: rgba(200, 212, 255, 0.7);
   white-space: nowrap;
 }
-.armory-eq {
+.armory-tip-eq {
   margin-left: auto;
   display: none;
   font-size: 10px;
@@ -992,31 +1007,35 @@ kbd {
   border-radius: 999px;
   white-space: nowrap;
 }
-.armory-card.equipped .armory-eq { display: inline-block; }
-
-.armory-stats {
+.armory-tip.equipped .armory-tip-eq { display: inline-block; }
+.armory-tip-desc {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(200, 212, 255, 0.72);
+}
+.armory-tip-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 14px;
 }
-.armory-stats div {
+.armory-tip-stats div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
   padding: 4px 0;
-  border-bottom: 1px dashed rgba(130, 160, 230, 0.13);
+  border-bottom: 1px dashed rgba(130, 160, 230, 0.14);
   font-size: 11.5px;
-  color: rgba(185, 200, 255, 0.58);
-  cursor: default;
+  color: rgba(185, 200, 255, 0.6);
 }
-.armory-stats b {
+.armory-tip-stats b {
   color: #e8ecff;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.armory-stats div.hot b { color: #ffd166; }
+.armory-tip-stats div.hot b { color: #ffd166; }
 
 .menu-close {
   position: absolute;
@@ -1374,7 +1393,7 @@ body.in-home #home { display: flex; }
   flex-direction: column;
   gap: 8px;
 }
-.ed-left { border-right: 1px solid rgba(120, 150, 230, 0.14); }
+.ed-left { border-right: 1px solid rgba(120, 150, 230, 0.14); gap: 6px; padding: 10px 12px 12px; }
 .ed-right { border-left: 1px solid rgba(120, 150, 230, 0.14); }
 .ed-side-title {
   font-size: 11px;
@@ -1383,11 +1402,11 @@ body.in-home #home { display: flex; }
   color: rgba(170, 188, 240, 0.62);
   margin: 6px 2px 2px;
 }
-.ed-tools { display: flex; flex-direction: column; gap: 6px; }
+.ed-tools { display: flex; flex-direction: column; gap: 5px; }
 .ed-tool {
   position: relative;
   text-align: left;
-  padding: 10px 12px 10px 34px;
+  padding: 8px 12px 8px 32px;
   border-radius: 9px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.035);
@@ -1434,6 +1453,92 @@ body.in-home #home { display: flex; }
 .ed-tool.active .ed-k { border-color: rgba(94, 234, 212, 0.45); color: #8cf5e6; background: rgba(94, 234, 212, 0.1); }
 
 .ed-side-note { font-size: 9.5px; font-weight: 500; letter-spacing: 0.4px; color: rgba(170, 188, 240, 0.42); margin-left: 5px; }
+
+/* 左栏素材入口：只显示「背景 / 材质 / 模型」三个按钮，点击后在右侧展开抽屉 */
+.ed-pickers { display: flex; flex-direction: column; gap: 6px; }
+.ed-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px 5px 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(140, 165, 240, 0.18);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(214, 224, 255, 0.82);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.ed-picker:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(140, 165, 240, 0.42); color: #fff; }
+.ed-picker.active { background: rgba(94, 234, 212, 0.12); border-color: rgba(94, 234, 212, 0.55); color: #8cf5e6; box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.1); }
+.ed-picker-art { width: 48px; height: 34px; flex: none; display: block; border-radius: 6px; background: rgba(4, 8, 22, 0.6); border: 1px solid rgba(140, 165, 240, 0.14); }
+.ed-picker-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ed-picker-text small { font-size: 9.5px; letter-spacing: 1.5px; color: rgba(170, 188, 240, 0.5); }
+.ed-picker-text b { font-size: 12px; font-weight: 600; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-picker-arrow { flex: none; font-style: normal; font-size: 15px; line-height: 1; color: rgba(170, 188, 240, 0.5); transition: transform 0.15s ease; }
+.ed-picker.active .ed-picker-arrow { transform: rotate(90deg); color: #5eead4; }
+
+/* 素材抽屉：在画布右侧展开 */
+.ed-drawer {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 56px;
+  width: min(348px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: linear-gradient(165deg, rgba(18, 26, 58, 0.97), rgba(8, 12, 30, 0.98));
+  border: 1px solid rgba(130, 160, 255, 0.28);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(94, 234, 212, 0.06) inset;
+  backdrop-filter: blur(8px);
+  z-index: 4;
+  overflow: hidden;
+  animation: edDrawerIn 0.16s ease-out;
+}
+.ed-drawer[hidden] { display: none; }
+@keyframes edDrawerIn {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.ed-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 12px 11px 15px;
+  border-bottom: 1px solid rgba(120, 150, 230, 0.16);
+}
+.ed-drawer-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ed-drawer-title b { font-size: 14px; font-weight: 700; letter-spacing: 2px; color: #eef2ff; }
+.ed-drawer-title small { font-size: 11px; line-height: 1.45; color: rgba(180, 196, 255, 0.55); }
+.ed-drawer-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 165, 240, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(214, 224, 255, 0.72);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ed-drawer-close:hover { background: rgba(255, 90, 110, 0.2); color: #fff; }
+.ed-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 16px; }
+.ed-drawer-body > [hidden] { display: none; }
+.ed-drawer .ed-bg-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+.ed-drawer .ed-bg canvas { height: 56px; }
+.ed-drawer .ed-bg span { font-size: 11.5px; padding: 6px 2px; }
+.ed-drawer .ed-mat-group .ed-mat-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ed-drawer .ed-mat { padding: 7px 4px 8px; font-size: 12px; }
+.ed-drawer .ed-mat canvas { width: 100%; max-width: 76px; height: auto; }
+.ed-drawer .ed-props { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ed-drawer .ed-prop { padding: 7px 2px 6px; font-size: 11px; }
+.ed-drawer .ed-prop canvas { width: 52px; height: 48px; }
 
 /* 地图尺寸 */
 .ed-size { display: flex; flex-direction: column; gap: 6px; }
@@ -1541,15 +1646,17 @@ body.in-home #home { display: flex; }
 .ed-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(214, 224, 255, 0.78); padding: 4px 2px; cursor: pointer; }
 .ed-check input { accent-color: #5eead4; width: 15px; height: 15px; }
 .ed-tip {
-  margin-top: 4px;
-  font-size: 11.5px;
-  line-height: 1.65;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.6;
   color: rgba(180, 198, 255, 0.55);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(140, 165, 240, 0.12);
   border-radius: 9px;
-  padding: 9px 10px;
+  padding: 8px 9px;
 }
+.ed-tip b { color: #dfe7ff; font-weight: 700; }
+.ed-tip-keys { color: rgba(170, 188, 240, 0.42); }
 
 .ed-stage {
   position: relative;

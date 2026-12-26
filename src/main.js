@@ -43,7 +43,8 @@ function toast(msg) {
 
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
-const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true };
+const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal' };
+const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master'];
 
 function clampNum(v, lo, hi, fallback) {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -59,6 +60,7 @@ function loadSettings() {
     out.followRate = clampNum(s.followRate, 4, 20, out.followRate);
     if (typeof s.autoReload === 'boolean') out.autoReload = s.autoReload;
     if (typeof s.vignette === 'boolean') out.vignette = s.vignette;
+    if (BOT_SKILL_IDS.includes(s.botSkill)) out.botSkill = s.botSkill;
   } catch {
     /* 忽略损坏的本地存储 */
   }
@@ -81,7 +83,10 @@ function applySettings() {
     camera.lookFactor = settings.lookFactor;
     camera.followRate = settings.followRate;
   }
-  if (match) match.autoReload = settings.autoReload;
+  if (match) {
+    match.autoReload = settings.autoReload;
+    match.botSkill = settings.botSkill;
+  }
   vignetteEl.style.display = settings.vignette ? '' : 'none';
 }
 
@@ -314,7 +319,7 @@ function goHome() {
 
 function createSession(def) {
   world = createWorld(def);
-  match = createMatch(world);
+  match = createMatch(world, { botSkill: settings.botSkill });
   local = match.local;
   camera = new Camera(world.w, world.h);
   camera.lookFactor = settings.lookFactor;

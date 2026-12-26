@@ -43,7 +43,7 @@
           <span class="hb-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7" /><circle cx="16" cy="7" r="2.4" /><circle cx="10" cy="17" r="2.4" /></svg>
           </span>
-          <span class="hb-text"><b>设置</b><small>镜头、按键绑定与武器库</small></span>
+          <span class="hb-text"><b>设置</b><small>镜头、人机实力、按键绑定与武器库</small></span>
           <span class="hb-arrow" aria-hidden="true">→</span>
         </button>
       </nav>
@@ -112,14 +112,24 @@
           <button type="button" id="ed-apply-size" class="ed-btn small" title="应用上面的宽高到当前地图（可撤销）">应用尺寸</button>
         </div>
 
-        <h3 class="ed-side-title">背景</h3>
-        <div id="ed-bgs" class="ed-bgs"></div>
-
-        <h3 class="ed-side-title">材质</h3>
-        <div id="ed-mats" class="ed-mats"></div>
-
-        <h3 class="ed-side-title">模型<small class="ed-side-note">装饰 · 不碰撞</small></h3>
-        <div id="ed-props" class="ed-props"></div>
+        <h3 class="ed-side-title">素材<small class="ed-side-note">点击在右侧展开</small></h3>
+        <div class="ed-pickers">
+          <button type="button" class="ed-picker" data-picker="bg" title="选择地图背景主题">
+            <canvas class="ed-picker-art" id="ed-cur-bg" width="96" height="68"></canvas>
+            <span class="ed-picker-text"><small>背景</small><b id="ed-cur-bg-name">星夜</b></span>
+            <i class="ed-picker-arrow" aria-hidden="true">›</i>
+          </button>
+          <button type="button" class="ed-picker" data-picker="mat" title="选择画笔材质 / 给选中图形换材质">
+            <canvas class="ed-picker-art" id="ed-cur-mat" width="96" height="68"></canvas>
+            <span class="ed-picker-text"><small>材质</small><b id="ed-cur-mat-name">岩石</b></span>
+            <i class="ed-picker-arrow" aria-hidden="true">›</i>
+          </button>
+          <button type="button" class="ed-picker" data-picker="prop" title="选择要放置的装饰模型">
+            <canvas class="ed-picker-art" id="ed-cur-prop" width="96" height="68"></canvas>
+            <span class="ed-picker-text"><small>模型</small><b id="ed-cur-prop-name">阔叶树</b></span>
+            <i class="ed-picker-arrow" aria-hidden="true">›</i>
+          </button>
+        </div>
 
         <h3 class="ed-side-title">视图</h3>
         <label class="ed-check"><input type="checkbox" id="ed-snap" checked /> 吸附 10px 网格</label>
@@ -129,6 +139,21 @@
 
       <main class="ed-stage">
         <canvas id="ed-canvas"></canvas>
+        <!-- 素材抽屉：点击左侧「背景 / 材质 / 模型」后在此展开 -->
+        <aside id="ed-drawer" class="ed-drawer" hidden aria-label="素材选择">
+          <header class="ed-drawer-head">
+            <div class="ed-drawer-title">
+              <b id="ed-drawer-title">背景</b>
+              <small id="ed-drawer-sub"></small>
+            </div>
+            <button type="button" id="ed-drawer-close" class="ed-drawer-close" title="收起 (Esc)" aria-label="收起素材面板">×</button>
+          </header>
+          <div class="ed-drawer-body">
+            <div id="ed-bgs" class="ed-bgs" data-pane="bg"></div>
+            <div id="ed-mats" class="ed-mats" data-pane="mat" hidden></div>
+            <div id="ed-props" class="ed-props" data-pane="prop" hidden></div>
+          </div>
+        </aside>
         <div class="ed-status">
           <span id="ed-coords">x 0, y 0</span>
           <span id="ed-zoom">100%</span>
@@ -142,7 +167,7 @@
           <span id="ed-count" class="ed-count"></span>
         </div>
         <div id="ed-list" class="ed-list"></div>
-        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图（含背景与模型）下载为 .json 或读回本机文件；内置默认地图不可删除。<br />模型只做装饰、不参与碰撞；选择工具下可点选 / 框选 / 拖动模型，按 F 水平翻转，Delete 删除。</p>
+        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图（含背景与模型）下载为 .json 或读回本机文件；内置默认地图不可删除。<br />模型只做装饰、不参与碰撞，编辑器中以 50% 透明度显示（游戏内不透明）；选择工具下可点选 / 框选 / 拖动模型，按 F 水平翻转，Delete 删除。</p>
       </aside>
     </div>
   </div>
@@ -275,6 +300,19 @@
           <span class="switch"><input type="checkbox" id="set-vignette" /><i></i></span>
         </label>
 
+        <div class="setting setting-bot">
+          <div class="setting-info">
+            <b>人机实力</b>
+            <small id="set-bot-desc">标准人机：中等枪法与反应</small>
+          </div>
+          <div class="seg" id="set-bot" role="radiogroup" aria-label="人机实力">
+            <button type="button" class="seg-btn" data-bot="easy" role="radio" aria-checked="false">简单</button>
+            <button type="button" class="seg-btn" data-bot="normal" role="radio" aria-checked="false">普通</button>
+            <button type="button" class="seg-btn" data-bot="hard" role="radio" aria-checked="false">困难</button>
+            <button type="button" class="seg-btn" data-bot="master" role="radio" aria-checked="false">大师</button>
+          </div>
+        </div>
+
         <button type="button" id="reset-settings" class="menu-btn">恢复默认设置</button>
       </section>
 
@@ -287,12 +325,14 @@
 
       <section class="menu-page" data-page="armory" hidden>
         <h2>武器库</h2>
-        <p class="menu-sub">共 <b id="armory-count">13</b> 把武器：8 把主武器 + 5 把副武器。每局同时携带 1 主 1 副，按 <b>1</b> / <b>2</b> 切换、<b>Q</b> 互换；阵亡后在屏幕中央的武器列表里点击更换对应槽位。数据为单发/单颗弹丸数值，命中头部按「爆头」倍率加成，射程与弹速单位为 px。</p>
+        <p class="menu-sub">共 <b id="armory-count">13</b> 把武器：8 把主武器 + 5 把副武器。每局同时携带 1 主 1 副，按 <b>1</b> / <b>2</b> 切换、<b>Q</b> 互换；阵亡后在屏幕中央的武器列表里点击更换对应槽位。把鼠标停在任意武器上查看它的详细数据（伤害、爆头倍率、DPS、弹夹、射程等）。</p>
         <div id="armory-grid" class="armory-groups"></div>
       </section>
 
       <button type="button" id="menu-close" class="menu-close" aria-label="关闭菜单">×</button>
     </div>
+    <!-- 武器库悬停详情浮层 -->
+    <div id="armory-tip" class="armory-tip" hidden></div>
   </div>
 
   <script type="module" src="./src/main.js"></script>

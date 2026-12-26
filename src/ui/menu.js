@@ -1,7 +1,8 @@
 // ESC 菜单面板：左侧「设置」「按键」「武器库」三个选项；打开时对局暂停
 import { ACTIONS, DEFAULT_BINDINGS, cloneBindings, keyLabel, saveBindings } from '../core/input.js';
 import { WEAPONS } from '../game/weapons.js';
-import { createGunArt, weaponKind, weaponStatRows } from './weaponcards.js';
+import { getBotSkill } from '../game/bot.js';
+import { createGunArt, weaponKind, weaponStatRows, cardMeta } from './weaponcards.js';
 
 /**
  * @param {object} o
@@ -25,11 +26,14 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     followVal: document.getElementById('set-follow-val'),
     autoReload: document.getElementById('set-autoreload'),
     vignette: document.getElementById('set-vignette'),
+    botGroup: document.getElementById('set-bot'),
+    botDesc: document.getElementById('set-bot-desc'),
     resetSettings: document.getElementById('reset-settings'),
     keyList: document.getElementById('key-list'),
     resetKeys: document.getElementById('reset-keys'),
     armoryGrid: document.getElementById('armory-grid'),
     armoryCount: document.getElementById('armory-count'),
+    armoryTip: document.getElementById('armory-tip'),
     close: document.getElementById('menu-close'),
     home: document.getElementById('menu-home'),
   };
@@ -41,6 +45,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   function setTab(id) {
     tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === id));
     pages.forEach((p) => { p.hidden = p.dataset.page !== id; });
+    hideTip();
   }
   tabs.forEach((t) => t.addEventListener('click', () => setTab(t.dataset.tab)));
 
@@ -52,6 +57,26 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     el.followVal.textContent = `${Math.round(settings.followRate)}`;
     el.autoReload.checked = !!settings.autoReload;
     el.vignette.checked = !!settings.vignette;
+    // 人机实力档位
+    const sk = getBotSkill(settings.botSkill);
+    if (el.botDesc) el.botDesc.textContent = sk.desc;
+    if (el.botGroup) {
+      for (const b of el.botGroup.querySelectorAll('.seg-btn')) {
+        const on = b.dataset.bot === sk.id;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-checked', String(on));
+      }
+    }
+  }
+
+  if (el.botGroup) {
+    el.botGroup.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-btn');
+      if (!b) return;
+      settings.botSkill = b.dataset.bot;
+      renderSettings();
+      onSettingsChange(settings);
+    });
   }
 
   el.look.addEventListener('input', () => {
@@ -79,11 +104,92 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   });
 
   // ---------- 武器库 ----------
-  const armoryCards = [];
+  // 与阵亡选枪面板同一套卡片总览全部武器（主 / 副两组），详细信息只在鼠标悬停（或键盘聚焦）时以浮层显示
+  const armoryTiles = []; // 按 WEAPONS 下标一一对应
+  let tipIndex = -1;
+
+  function equippedList() {
+    const cur = getEquipped ? getEquipped() : [];
+    return Array.isArray(cur) ? cur : [cur];
+  }
+
+  function fillTip(w) {
+    const tip = el.armoryTip;
+    if (!tip) return;
+    tip.innerHTML = '';
+    tip.style.setProperty('--wc', w.color);
+    const head = document.createElement('div');
+    head.className = 'armory-tip-head';
+    const dot = document.createElement('i');
+    dot.className = 'armory-tip-dot';
+    const name = document.createElement('h3');
+    name.textContent = w.name;
+    const kind = document.createElement('span');
+    kind.className = 'armory-tip-kind';
+    kind.textContent = weaponKind(w);
+    const eq = document.createElement('span');
+    eq.className = 'armory-tip-eq';
+    eq.textContent = '已装备';
+    head.append(dot, name, kind, eq);
+
+    const desc = document.createElement('p');
+    desc.className = 'armory-tip-desc';
+    desc.textContent = w.desc || '';
+
+    const stats = document.createElement('div');
+    stats.className = 'armory-tip-stats';
+    for (const row of weaponStatRows(w)) {
+      const item = document.createElement('div');
+      if (row.hot) item.className = 'hot';
+      const label = document.createElement('span');
+      label.textContent = row.label;
+      const val = document.createElement('b');
+      val.textContent = row.value;
+      item.append(label, val);
+      stats.appendChild(item);
+    }
+    tip.append(head, desc, stats);
+    tip.classList.toggle('equipped', equippedList().includes(WEAPONS.indexOf(w)));
+  }
+
+  // 浮层贴着被悬停的卡片显示（优先卡片右侧，放不下换左侧），不跟随鼠标抖动
+  function placeTip(card) {
+    const tip = el.armoryTip;
+    if (!tip || tip.hidden || !card) return;
+    const pad = 10;
+    const gap = 12;
+    const cr = card.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let x = cr.right + gap;
+    if (x + tw > window.innerWidth - pad) x = cr.left - tw - gap;
+    if (x < pad) x = pad;
+    let y = cr.top - 6;
+    if (y + th > window.innerHeight - pad) y = window.innerHeight - th - pad;
+    y = Math.max(pad, y);
+    tip.style.left = `${Math.round(x)}px`;
+    tip.style.top = `${Math.round(y)}px`;
+  }
+
+  function showTip(index, card) {
+    const tip = el.armoryTip;
+    const w = WEAPONS[index];
+    if (!tip || !w) return;
+    tipIndex = index;
+    fillTip(w);
+    tip.hidden = false;
+    placeTip(card);
+  }
+
+  function hideTip() {
+    tipIndex = -1;
+    if (el.armoryTip) el.armoryTip.hidden = true;
+  }
 
   function buildArmory() {
     el.armoryGrid.innerHTML = '';
-    armoryCards.length = 0;
+    armoryTiles.length = 0;
+    hideTip();
     const groups = [
       { slot: 'primary', title: '主武器', note: '按 1 切换' },
       { slot: 'secondary', title: '副武器', note: '按 2 切换' },
@@ -100,54 +206,37 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
       title.className = 'armory-group-title';
       title.textContent = `${g.title}（${items.length}）`;
       const note = document.createElement('small');
-      note.textContent = `${g.note} · 存活时按 Q 在主 / 副武器间互换；阵亡后也可点击下方卡片更换`;
+      note.textContent = `${g.note} · 存活时按 Q 在主 / 副武器间互换；鼠标停在卡片上查看详细数据`;
       title.appendChild(note);
       const grid = document.createElement('div');
-      grid.className = 'armory-grid';
+      grid.className = 'dp-grid';
 
       for (const { w, i } of items) {
-        const card = document.createElement('article');
-        card.className = 'armory-card';
+        // 卡片外观复用阵亡选枪面板的 .dp-card（名称 + 贴图 + 两行小字），不可点击，只作总览
+        const card = document.createElement('div');
+        card.className = 'dp-card armory-tile';
+        card.dataset.index = String(i);
+        card.dataset.slot = g.slot;
+        card.tabIndex = 0;
         card.style.setProperty('--wc', w.color);
 
-        const art = document.createElement('div');
-        art.className = 'armory-art';
-        art.appendChild(createGunArt(w.id, palette, w.color, 240, 104));
-
-        const head = document.createElement('div');
-        head.className = 'armory-head';
-        const nameEl = document.createElement('h3');
+        const tag = document.createElement('span');
+        tag.className = 'dp-tag';
+        tag.textContent = '已装备';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'dp-name';
         nameEl.textContent = w.name;
-        const kind = document.createElement('span');
-        kind.className = 'armory-type';
-        kind.textContent = weaponKind(w);
-        const eq = document.createElement('span');
-        eq.className = 'armory-eq';
-        eq.textContent = '已装备';
-        head.append(nameEl, kind, eq);
+        const meta = document.createElement('span');
+        meta.className = 'dp-meta';
+        meta.textContent = cardMeta(w);
 
-        const desc = document.createElement('p');
-        desc.className = 'armory-desc';
-        desc.textContent = w.desc || '';
-
-        const stats = document.createElement('div');
-        stats.className = 'armory-stats';
-        for (const row of weaponStatRows(w)) {
-          const item = document.createElement('div');
-          item.title = row.hint || '';
-          if (row.hot) item.className = 'hot';
-          const label = document.createElement('span');
-          label.textContent = row.label;
-          const val = document.createElement('b');
-          val.textContent = row.value;
-          item.append(label, val);
-          stats.appendChild(item);
-        }
-
-        card.append(art, head, desc, stats);
-        card.addEventListener('click', () => card.blur());
+        card.append(tag, createGunArt(w.id, palette, w.color, 150, 54), nameEl, meta);
+        card.addEventListener('mouseenter', () => showTip(i, card));
+        card.addEventListener('mouseleave', hideTip);
+        card.addEventListener('focus', () => showTip(i, card));
+        card.addEventListener('blur', hideTip);
         grid.appendChild(card);
-        armoryCards.push(card);
+        armoryTiles[i] = card;
       }
       sec.append(title, grid);
       el.armoryGrid.appendChild(sec);
@@ -155,11 +244,23 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     if (el.armoryCount) el.armoryCount.textContent = String(WEAPONS.length);
   }
 
+  // 武器库页面滚动时让浮层跟着卡片走
+  const armoryPage = root.querySelector('.menu-page[data-page="armory"]');
+  if (armoryPage) {
+    armoryPage.addEventListener(
+      'scroll',
+      () => {
+        if (tipIndex >= 0 && el.armoryTip && !el.armoryTip.hidden) placeTip(armoryTiles[tipIndex]);
+      },
+      { passive: true },
+    );
+  }
+
   // 刷新「已装备」标记（打开菜单、切枪后都会同步）：getEquipped 可返回单个下标或下标数组（主 + 副武器）
   function refreshArmory() {
-    const cur = getEquipped ? getEquipped() : [];
-    const list = Array.isArray(cur) ? cur : [cur];
-    armoryCards.forEach((c, i) => c.classList.toggle('equipped', list.includes(i)));
+    const list = equippedList();
+    armoryTiles.forEach((c, i) => c.classList.toggle('equipped', list.includes(i)));
+    if (tipIndex >= 0 && el.armoryTip && !el.armoryTip.hidden) fillTip(WEAPONS[tipIndex]);
   }
 
   // ---------- 按键 ----------
@@ -255,6 +356,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   function hide() {
     open = false;
     cancelCapture();
+    hideTip();
     root.hidden = true;
     document.body.classList.remove('menu-open');
     input.clearKeys();

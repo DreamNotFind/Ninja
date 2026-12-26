@@ -12,7 +12,24 @@ const CRUISE_COST = 0.045; // 平飞巡航每 px 大约耗多少能量
 const MAX_BUDGET = 96; // 一次起飞最多攒到这么多能量就出发
 const ENERGY_LIMIT = 88; // 估算耗能超过它的起飞列直接不要（一罐能量不够）
 
-export function createBotState() {
+// 人机实力档位（设置面板可调，对局中随时生效）：
+// aimErr 瞄准抖动上限(rad)、turn 转枪速度(rad/s)、aggro 重生后的反应延迟(s)、
+// burst 点射时长倍率、rest 歇火时长倍率、fire 单发节奏倍率、headChance 每轮瞄准瞄头的概率
+export const BOT_SKILLS = [
+  { id: 'easy', name: '简单', desc: '反应慢半拍，枪口抖得厉害，点射短、歇火久', aimErr: 0.255, turn: 2.8, aggro: 1.9, burst: 0.7, rest: 1.7, fire: 1.45, headChance: 0 },
+  { id: 'normal', name: '普通', desc: '标准人机：中等枪法与反应，瞄躯干偶尔自然爆头', aimErr: 0.14, turn: 5.0, aggro: 1.0, burst: 1.0, rest: 1.0, fire: 1.0, headChance: 0 },
+  { id: 'hard', name: '困难', desc: '转身更快、瞄准更稳、点射更久，开始有意识地瞄头', aimErr: 0.085, turn: 6.8, aggro: 0.55, burst: 1.32, rest: 0.62, fire: 0.95, headChance: 0.16 },
+  { id: 'master', name: '大师', desc: '几乎不失误：瞄准极稳、歇火极短，经常瞄头', aimErr: 0.045, turn: 8.8, aggro: 0.25, burst: 1.6, rest: 0.36, fire: 0.9, headChance: 0.4 },
+];
+const SKILL_BY_ID = new Map(BOT_SKILLS.map((s) => [s.id, s]));
+export const DEFAULT_BOT_SKILL = 'normal';
+// 非法 / 缺省都回退到「普通」
+export function getBotSkill(id) {
+  return SKILL_BY_ID.get(id) || SKILL_BY_ID.get(DEFAULT_BOT_SKILL);
+}
+
+export function createBotState(skillId = DEFAULT_BOT_SKILL) {
+  const skill = getBotSkill(skillId);
   return {
     strafe: 1, // 横向走位方向
     strafeT: 0,
@@ -21,10 +38,11 @@ export function createBotState() {
     flyT: 0, // 卡在墙/塔前时短暂喷气越过的时间
     aimErr: 0, // 当前瞄准误差
     aimErrT: 0,
+    aimHead: false, // 本轮瞄准是否瞄头（困难 / 大师）
     burstT: 0, // 点射剩余时长
     restT: 0, // 点射间隔（歇火）
     firePulse: 0, // 半自动武器点射节流
-    aggroT: 1.0, // 进场/重生后的反应时间，期间只走位不开枪
+    aggroT: skill.aggro, // 进场/重生后的反应时间，期间只走位不开枪
     swapCd: 0, // 切主/副武器的冷却
     assault: false, // 强攻中：目标在比自己高的位置，准备飞上去
     plan: null, // 强攻计划：{ x: 起飞列, baseY: 起飞高度, goalY: 目标层基准高度, cruiseY: 实际巡航高度, phase: 'walk'|'ascend'|'cruise'|'drop' }
@@ -144,15 +162,23 @@ function findLaunch(world, bot, targetX, goalY) {
   return best;
 }
 
-// 人机的瞄准点：躯干中段（站/蹲在脚底上方约 42% 身高处，趴姿在身体中段），不是头部——
-// 配合 ±0.14 rad 的瞄准抖动，有约两成概率自然打到头（爆头），不会枪枪爆头
-function aimPoint(p) {
+// 人机的瞄准点：默认躯干中段（站/蹲在脚底上方约 42% 身高处，趴姿在身体中段），不是头部——
+// 配合 ±0.14 rad 的瞄准抖动，有约两成概率自然打到头（爆头），不会枪枪爆头；
+// 困难 / 大师档位的一部分瞄准周期会刻意瞄头（head 为 true），伤害按爆头倍率放大
+function aimPoint(p, head = false) {
   const pr = p.proneT || 0;
   const sx = p.x;
   const sy = p.y - p.height * 0.42;
   const px = p.x + (p.facing >= 0 ? 1 : -1) * 8;
   const py = p.y - 16;
-  return { x: sx + (px - sx) * pr, y: sy + (py - sy) * pr };
+  let x = sx + (px - sx) * pr;
+  let y = sy + (py - sy) * pr;
+  if (head) {
+    // 头部在碰撞盒顶部（爆头区高度 = max(10, 0.3 × 身高)），取其中点
+    const hh = Math.max(10, p.height * 0.3);
+    y = p.y - p.height + hh * 0.5;
+  }
+  return { x, y };
 }
 
 export function updateBot(match, bot, dt) {
@@ -174,14 +200,16 @@ export function updateBot(match, bot, dt) {
   ai.aggroT -= dt;
   ai.flyT = Math.max(0, ai.flyT - dt);
 
-  // 每 0.18~0.4 秒换一次瞄准误差：枪法有抖动，玩家可以靠走位躲
+  // 每 0.18~0.4 秒换一次瞄准误差：枪法有抖动，玩家可以靠走位躲；抖动幅度与瞄头概率由人机实力决定
+  const skill = getBotSkill(match.botSkill);
   if (ai.aimErrT <= 0) {
-    ai.aimErr = (Math.random() * 2 - 1) * 0.14;
+    ai.aimErr = (Math.random() * 2 - 1) * skill.aimErr;
+    ai.aimHead = Math.random() < skill.headChance;
     ai.aimErrT = 0.18 + Math.random() * 0.22;
   }
 
   const bs = getShoulderPoint(bot);
-  const ts = aimPoint(target); // 人机瞄躯干中心，配合瞄准抖动偶尔自然打到头（爆头）
+  const ts = aimPoint(target, ai.aimHead); // 瞄躯干（或头），配合瞄准抖动偶尔自然打到头
   const dx = target.x - bot.x;
   const dy = target.y - bot.y;
   const dist = Math.hypot(ts.x - bs.x, ts.y - bs.y);
@@ -192,7 +220,7 @@ export function updateBot(match, bot, dt) {
     ? Math.atan2(ts.y - bs.y, ts.x - bs.x) + ai.aimErr
     : Math.atan2(dy, dx) + ai.aimErr * 0.5;
   const diff = angleDiff(wantAim, bot.aim);
-  const maxTurn = 5.0 * dt;
+  const maxTurn = skill.turn * dt;
   bot.aim += clamp(diff, -maxTurn, maxTurn);
   bot.facing = Math.cos(bot.aim) >= 0 ? 1 : -1;
 
@@ -374,18 +402,18 @@ export function updateBot(match, bot, dt) {
   if (canShoot) {
     const aimOk = Math.abs(diff) < 0.2;
     if (weapon.auto) {
-      if (ai.burstT <= 0) ai.burstT = 0.25 + Math.random() * 0.2;
+      if (ai.burstT <= 0) ai.burstT = (0.25 + Math.random() * 0.2) * skill.burst;
       if (aimOk) {
         bot.trigger = true;
         ai.burstT -= dt;
       }
       if (ai.burstT <= 0) {
-        ai.restT = 0.35 + Math.random() * 0.5;
+        ai.restT = (0.35 + Math.random() * 0.5) * skill.rest;
         ai.burstT = 0;
       }
     } else if (aimOk && ai.firePulse <= 0) {
       bot.triggerPressed = true;
-      ai.firePulse = weapon.interval + 0.08;
+      ai.firePulse = (weapon.interval + 0.08) * skill.fire;
     }
   }
 
