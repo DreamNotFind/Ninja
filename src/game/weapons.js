@@ -1,29 +1,68 @@
-// 武器表：数据与行为参数。开火/弹药/换弹逻辑在 match.js 里统一处理（本地玩家和人机共用）
-// muzzle / muzzleY：枪口相对握把（枪身绘制原点）的模型坐标（未缩放），需与 render/gun.js 的模型一致
+// 武器表：数据与行为参数。开火/弹药/换弹逻辑在 match.js 里统一处理（本地玩家和人机共用）。
+// slot: 'primary' 主武器（按 1 切换）| 'secondary' 副武器（按 2 切换），按 Q 在两者之间互换。
+// muzzle / muzzleY：枪口相对握把（枪身绘制原点）的模型坐标（未缩放），需与 render/gun.js 的模型一致。
+// 特殊字段：
+//   kind   弹道外观 'bullet' 普通曳光 | 'beam' 能量束 | 'rocket' 火箭弹（命中/到程爆炸）| 'flame' 火焰 | 'cryo' 冰晶弹丸
+//   pierce 可额外穿透的敌人数量（穿透子弹不会消失）
+//   explode { radius 爆风半径, damage 中心爆风伤害, min 边缘伤害, selfMult 自伤倍率, knock 爆风击退 }
+//   heal   命中敌人时给自己回复的生命
+//   slow   { amount 减速比例, time 持续秒数 }
 export const WEAPONS = [
+  // ==================== 主武器 ====================
   {
     id: 'rifle',
     name: '突击步枪',
     short: '步枪',
-    auto: true, // 按住连发
+    slot: 'primary',
+    typeLabel: '全自动步枪',
+    desc: '均衡可靠的全自动步枪，中距离万金油',
+    kind: 'bullet',
+    auto: true,
     interval: 0.11,
     damage: 9,
-    headshot: 1.5, // 爆头倍率（命中头部的伤害倍率）
+    headshot: 1.5,
     pellets: 1,
-    spread: 0.045, // 弧度
-    speed: 4200, // 子弹速度 px/s
-    range: 1250, // 最大飞行距离 px
-    knock: 26, // 后坐/击退强度
-    mag: 30, // 弹夹容量
-    reload: 1.6, // 换弹耗时（秒）
+    spread: 0.045,
+    speed: 4200,
+    range: 1250,
+    knock: 26,
+    mag: 30,
+    reload: 1.6,
     muzzle: 35,
     muzzleY: -0.5,
     color: '#5eead4',
   },
   {
+    id: 'smg',
+    name: '冲锋枪',
+    short: '冲锋枪',
+    slot: 'primary',
+    typeLabel: '全自动冲锋枪',
+    desc: '高射速、换弹快，近距离压制力强，远距离吃力',
+    kind: 'bullet',
+    auto: true,
+    interval: 0.075,
+    damage: 7,
+    headshot: 1.4,
+    pellets: 1,
+    spread: 0.065,
+    speed: 3900,
+    range: 920,
+    knock: 16,
+    mag: 32,
+    reload: 1.4,
+    muzzle: 26,
+    muzzleY: -1.4,
+    color: '#7dd3fc',
+  },
+  {
     id: 'shotgun',
     name: '霰弹枪',
     short: '霰弹',
+    slot: 'primary',
+    typeLabel: '泵动霰弹枪',
+    desc: '一次喷出 8 颗弹丸，贴脸爆发极高，击退强',
+    kind: 'bullet',
     auto: false,
     interval: 0.72,
     damage: 7,
@@ -40,9 +79,132 @@ export const WEAPONS = [
     color: '#ffb86b',
   },
   {
+    id: 'lmg',
+    name: '轻机枪',
+    short: '机枪',
+    slot: 'primary',
+    typeLabel: '全自动机枪',
+    desc: '80 发大弹箱持续火力，散布大、换弹慢',
+    kind: 'bullet',
+    auto: true,
+    interval: 0.075,
+    damage: 8,
+    headshot: 1.4,
+    pellets: 1,
+    spread: 0.1,
+    speed: 3900,
+    range: 1400,
+    knock: 22,
+    mag: 80,
+    reload: 3.6,
+    muzzle: 45,
+    muzzleY: -0.8,
+    color: '#facc15',
+  },
+  {
+    id: 'sniper',
+    name: '狙击步枪',
+    short: '狙击',
+    slot: 'primary',
+    typeLabel: '栓动狙击枪',
+    desc: '单发 80 伤害，爆头 140 一枪毙命，射程极远',
+    kind: 'bullet',
+    auto: false,
+    interval: 1.15,
+    damage: 80,
+    headshot: 1.75,
+    pellets: 1,
+    spread: 0.004,
+    speed: 6500,
+    range: 2600,
+    knock: 240,
+    mag: 5,
+    reload: 2.3,
+    muzzle: 48,
+    muzzleY: -1.5,
+    color: '#8fb7ff',
+  },
+  {
+    id: 'railgun',
+    name: '电磁轨道炮',
+    short: '轨道炮',
+    slot: 'primary',
+    typeLabel: '穿透轨道炮',
+    desc: '一束高速电磁弹可贯穿 3 个敌人，开火间隔长',
+    kind: 'beam',
+    auto: false,
+    interval: 1.5,
+    damage: 68,
+    headshot: 1.5,
+    pellets: 1,
+    spread: 0.002,
+    speed: 12000,
+    range: 3200,
+    knock: 200,
+    mag: 4,
+    reload: 2.7,
+    muzzle: 52,
+    muzzleY: -0.8,
+    color: '#c084fc',
+    pierce: 2,
+  },
+  {
+    id: 'rocket',
+    name: '火箭筒',
+    short: '火箭筒',
+    slot: 'primary',
+    typeLabel: '爆炸火箭筒',
+    desc: '火箭弹命中即爆炸，直击加爆风必杀、范围杀伤，可借爆风火箭跳',
+    kind: 'rocket',
+    auto: false,
+    interval: 1.15,
+    damage: 55,
+    headshot: 1,
+    pellets: 1,
+    spread: 0.008,
+    speed: 1500,
+    range: 2400,
+    knock: 180,
+    mag: 2,
+    reload: 2.5,
+    muzzle: 44,
+    muzzleY: -3.2,
+    color: '#ff7a45',
+    explode: { radius: 165, damage: 55, min: 14, selfMult: 0.35, knock: 560 },
+  },
+  {
+    id: 'flamer',
+    name: '烈焰喷射器',
+    short: '喷火器',
+    slot: 'primary',
+    typeLabel: '近距离喷火器',
+    desc: '喷射大片火焰，贴脸持续灼烧，射程只有 300',
+    kind: 'flame',
+    auto: true,
+    interval: 0.05,
+    damage: 2.2,
+    headshot: 1.05,
+    pellets: 2,
+    spread: 0.22,
+    speed: 1250,
+    range: 300,
+    knock: 6,
+    mag: 100,
+    reload: 2.2,
+    muzzle: 39,
+    muzzleY: 0.2,
+    color: '#ff9d3c',
+  },
+
+  // ==================== 副武器 ====================
+  {
     id: 'pistol',
     name: '手枪',
     short: '手枪',
+    slot: 'secondary',
+    typeLabel: '半自动手枪',
+    desc: '精准可靠的副武器，爆头 2 倍伤害，换弹快',
+    kind: 'bullet',
     auto: false,
     interval: 0.22,
     damage: 17,
@@ -59,22 +221,128 @@ export const WEAPONS = [
     color: '#ffe08a',
   },
   {
-    id: 'sniper',
-    name: '狙击枪',
-    short: '狙击',
+    id: 'magnum',
+    name: '重型左轮',
+    short: '左轮',
+    slot: 'secondary',
+    typeLabel: '半自动左轮',
+    desc: '手炮级左轮：36 伤害、爆头 2 倍、强击退，射速慢',
+    kind: 'bullet',
     auto: false,
-    interval: 1.15,
-    damage: 80,
-    headshot: 1.75, // 80 × 1.75 = 140，满血一枪爆头击杀
+    interval: 0.5,
+    damage: 36,
+    headshot: 2,
     pellets: 1,
-    spread: 0.004,
-    speed: 6500,
-    range: 2600,
-    knock: 240,
-    mag: 5,
-    reload: 2.3,
-    muzzle: 48,
-    muzzleY: -1.5,
-    color: '#8fb7ff',
+    spread: 0.02,
+    speed: 4700,
+    range: 1300,
+    knock: 110,
+    mag: 6,
+    reload: 1.6,
+    muzzle: 24,
+    muzzleY: -2.4,
+    color: '#ffb454',
+  },
+  {
+    id: 'pulse',
+    name: '脉冲手枪',
+    short: '脉冲',
+    slot: 'secondary',
+    typeLabel: '全自动手枪',
+    desc: '全自动小口径脉冲手枪：按住连发、后坐小，适合中近距离补枪',
+    kind: 'bullet',
+    auto: true,
+    interval: 0.085,
+    damage: 6,
+    headshot: 1.45,
+    pellets: 1,
+    spread: 0.075,
+    speed: 3800,
+    range: 800,
+    knock: 8,
+    mag: 20,
+    reload: 1.3,
+    muzzle: 24,
+    muzzleY: -1.4,
+    color: '#c4b5fd',
+  },
+  {
+    id: 'leech',
+    name: '噬能射线',
+    short: '噬能',
+    slot: 'secondary',
+    typeLabel: '吸血能量束',
+    desc: '持续能量束，每命中一次回复 2 点生命，越打越耐打',
+    kind: 'beam',
+    auto: true,
+    interval: 0.15,
+    damage: 10,
+    headshot: 1.25,
+    pellets: 1,
+    spread: 0.02,
+    speed: 8000,
+    range: 1000,
+    knock: 12,
+    mag: 20,
+    reload: 1.7,
+    muzzle: 26,
+    muzzleY: -1.6,
+    color: '#7dffa8',
+    heal: 2,
+  },
+  {
+    id: 'cryo',
+    name: '冰冻枪',
+    short: '冰冻枪',
+    slot: 'secondary',
+    typeLabel: '减速冰枪',
+    desc: '扇形冰晶弹丸，命中使敌人减速 40% 持续 1.5 秒',
+    kind: 'cryo',
+    auto: false,
+    interval: 0.34,
+    damage: 6,
+    headshot: 1.05,
+    pellets: 5,
+    spread: 0.11,
+    speed: 3200,
+    range: 560,
+    knock: 30,
+    mag: 7,
+    reload: 1.8,
+    muzzle: 28,
+    muzzleY: -0.8,
+    color: '#8fe8ff',
+    slow: { amount: 0.4, time: 1.5 },
   },
 ];
+
+export const DEFAULT_PRIMARY = 'rifle';
+export const DEFAULT_SECONDARY = 'pistol';
+
+const BY_ID = new Map(WEAPONS.map((w, i) => [w.id, i]));
+
+// 按 id 取武器下标（找不到返回 fallback 下标）
+export function weaponIndex(id, fallback = 0) {
+  return BY_ID.has(id) ? BY_ID.get(id) : fallback;
+}
+
+export function getWeapon(id) {
+  const i = weaponIndex(id, -1);
+  return i >= 0 ? WEAPONS[i] : null;
+}
+
+export const PRIMARY_INDICES = WEAPONS.map((w, i) => (w.slot === 'primary' ? i : -1)).filter((i) => i >= 0);
+export const SECONDARY_INDICES = WEAPONS.map((w, i) => (w.slot === 'secondary' ? i : -1)).filter((i) => i >= 0);
+export const PRIMARY_IDS = PRIMARY_INDICES.map((i) => WEAPONS[i].id);
+export const SECONDARY_IDS = SECONDARY_INDICES.map((i) => WEAPONS[i].id);
+
+// 单发 / 单颗弹丸的即时数据（武器库、平衡测试用）：不含爆风的直接伤害 DPS 与含爆风的理论 DPS
+export function weaponDps(w) {
+  const direct = (w.damage * (w.pellets || 1)) / w.interval;
+  const burst = direct + (w.explode ? w.explode.damage / w.interval : 0);
+  // 持续输出：把一个弹夹打空 + 一次换弹算作一个周期
+  const shots = Math.max(1, w.mag);
+  const cycleTime = (shots - 1) * w.interval + w.reload;
+  const sustain = ((w.damage * (w.pellets || 1) + (w.explode ? w.explode.damage : 0)) * shots) / cycleTime;
+  return { direct, burst, sustain };
+}

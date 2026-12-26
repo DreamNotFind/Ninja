@@ -106,13 +106,50 @@ body.menu-open #death-picker .dp-panel { pointer-events: none; }
 }
 
 .dp-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   overflow-y: auto;
   padding: 3px 4px 4px 3px;
   margin: -3px -4px -4px -3px;
 }
+.dp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dp-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 2px;
+}
+.dp-sec-head b {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: rgba(190, 204, 255, 0.78);
+  transition: color 0.12s ease;
+}
+.dp-sec-head span {
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: rgba(170, 186, 240, 0.5);
+}
+.dp-sec.active .dp-sec-head b { color: #ffd166; }
+.dp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 10px;
+}
+.dp-card.active-slot {
+  border-color: rgba(255, 209, 102, 0.7);
+  box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.22), 0 0 22px rgba(255, 209, 102, 0.12);
+}
+.dp-card.active-slot.selected {
+  background: rgba(255, 209, 102, 0.09);
+}
+.dp-card.active-slot .dp-tag { background: #ffd166; }
 
 .dp-card {
   position: relative;
@@ -395,15 +432,102 @@ body.map-open #hud { opacity: 0; }
   50% { opacity: 0.45; }
 }
 
-/* 当前武器框 */
+/* 当前武器框：上排主 / 副武器槽位（可点击切换），下排当前武器贴图与弹药 */
 .weapon-box {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px 6px 6px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px 8px 7px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(140, 170, 255, 0.14);
+}
+.weapon-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  pointer-events: auto;
+}
+.ws {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 5px;
+  row-gap: 3px;
+  padding: 4px 5px 4px 5px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 170, 255, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(214, 224, 255, 0.74);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.ws:hover { border-color: rgba(94, 234, 212, 0.45); background: rgba(255, 255, 255, 0.075); color: #f0f5ff; }
+.ws.active {
+  border-color: rgba(94, 234, 212, 0.72);
+  background: rgba(94, 234, 212, 0.12);
+  color: #eafffb;
+  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.18);
+}
+.ws.other-reloading .ws-name,
+.ws.other-empty .ws-name { opacity: 0.6; }
+.ws-key {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 15px;
+  padding: 2px 4px 1px;
+  font-size: 9.5px;
+  border-radius: 4px;
+  opacity: 0.9;
+}
+.ws-art {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  width: 56px;
+  height: 23px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+  opacity: 0.78;
+}
+.ws.active .ws-art { opacity: 1; }
+.ws-meta {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.ws-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-ammo {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgba(190, 204, 255, 0.62);
+}
+.ws.active .ws-ammo { color: #8cf5e6; }
+.ws.empty .ws-ammo { color: #ff8a97; }
+.weapon-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 1px;
 }
 #gun-preview {
   width: 100px;
@@ -747,11 +871,46 @@ kbd {
   color: #5eead4;
   font-weight: 700;
 }
+.armory-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 4px;
+}
+.armory-group {
+  display: flex;
+  flex-direction: column;
+}
+.armory-group-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 9px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(130, 160, 230, 0.16);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #5eead4;
+}
+.armory-group[data-slot="secondary"] .armory-group-title { color: #ffd166; }
+.armory-group-title small {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: rgba(190, 204, 255, 0.5);
+}
+.armory-desc {
+  margin: 0 0 7px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(200, 212, 255, 0.68);
+}
 .armory-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(246px, 1fr));
   gap: 12px;
-  padding-bottom: 4px;
 }
 .armory-card {
   display: flex;
@@ -1274,7 +1433,63 @@ body.in-home #home { display: flex; }
 }
 .ed-tool.active .ed-k { border-color: rgba(94, 234, 212, 0.45); color: #8cf5e6; background: rgba(94, 234, 212, 0.1); }
 
-.ed-mats { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.ed-side-note { font-size: 9.5px; font-weight: 500; letter-spacing: 0.4px; color: rgba(170, 188, 240, 0.42); margin-left: 5px; }
+
+/* 地图尺寸 */
+.ed-size { display: flex; flex-direction: column; gap: 6px; }
+.ed-select {
+  width: 100%;
+  padding: 6px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 165, 240, 0.22);
+  background: #101736;
+  color: #dbe4ff;
+  font: 600 11.5px/1.25 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.ed-size-row { display: flex; align-items: center; gap: 4px; font-size: 11px; color: rgba(190, 204, 255, 0.5); }
+.ed-size-row input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 5px;
+  border-radius: 7px;
+  border: 1px solid rgba(140, 165, 240, 0.22);
+  background: rgba(5, 9, 24, 0.6);
+  color: #dbe4ff;
+  font: 600 11px/1.2 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.ed-size-row input:focus, .ed-select:focus { outline: none; border-color: rgba(94, 234, 212, 0.6); }
+
+/* 背景主题色板 */
+.ed-bgs { display: flex; flex-direction: column; gap: 8px; }
+.ed-bg-group { display: flex; flex-direction: column; gap: 5px; }
+.ed-bg-head { font-size: 10px; letter-spacing: 1px; color: rgba(170, 188, 240, 0.48); padding-left: 2px; }
+.ed-bg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ed-bg {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(140, 165, 240, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(214, 224, 255, 0.8);
+  font: 600 10.5px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.ed-bg canvas { display: block; width: 100%; height: 40px; }
+.ed-bg span { padding: 5px 2px 5px; text-align: center; letter-spacing: 0.5px; }
+.ed-bg:hover { border-color: rgba(140, 165, 240, 0.5); color: #fff; }
+.ed-bg.active { border-color: rgba(94, 234, 212, 0.75); color: #8cf5e6; box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.14); }
+
+/* 材质（暗色 / 亮色分组） */
+.ed-mats { display: flex; flex-direction: column; gap: 9px; }
+.ed-mat-group { display: flex; flex-direction: column; gap: 6px; }
+.ed-mat-group .ed-mat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.ed-mat-head { font-size: 10px; letter-spacing: 1px; color: rgba(170, 188, 240, 0.48); padding-left: 2px; }
 .ed-mat {
   display: flex;
   flex-direction: column;
@@ -1292,6 +1507,36 @@ body.in-home #home { display: flex; }
 .ed-mat canvas { width: 52px; height: 34px; border-radius: 5px; display: block; }
 .ed-mat:hover { border-color: rgba(140, 165, 240, 0.45); color: #fff; }
 .ed-mat.active { border-color: rgba(94, 234, 212, 0.65); background: rgba(94, 234, 212, 0.1); color: #8cf5e6; box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.12); }
+
+/* 模型调色板 */
+.ed-props { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.ed-prop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 2px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 165, 240, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(214, 224, 255, 0.78);
+  font: 600 10px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.ed-prop canvas { width: 44px; height: 42px; display: block; }
+.ed-prop:hover { border-color: rgba(140, 165, 240, 0.45); color: #fff; }
+.ed-prop.active { border-color: rgba(94, 234, 212, 0.65); background: rgba(94, 234, 212, 0.1); color: #8cf5e6; }
+
+.ed-tool[data-tool="prop"]::before {
+  width: 13px;
+  height: 13px;
+  margin-top: -6.5px;
+  left: 10px;
+  border: none;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 42%, 80% 42%, 80% 100%, 20% 100%, 20% 42%, 0 42%);
+}
 
 .ed-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(214, 224, 255, 0.78); padding: 4px 2px; cursor: pointer; }
 .ed-check input { accent-color: #5eead4; width: 15px; height: 15px; }

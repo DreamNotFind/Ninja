@@ -1,11 +1,12 @@
 // 场景/地图数据。坐标：原点左上，x 向右，y 向下；形状用包围盒 + 具体几何表示。
 // 内置关卡在这里定义；自定义地图由地图编辑器保存后经 createWorld(def) 生成可玩世界。
 // 之后做联机时，地图定义可以原样放上服务端做权威碰撞。
-import { cloneMapDef, normalizeMapDef, MAP_W, MAP_H, BUILTIN_ID } from './mapdef.js';
+import { cloneMapDef, normalizeMapDef, BUILTIN_ID } from './mapdef.js';
 import { segmentSolid } from './geometry.js';
 
-export const WORLD_W = MAP_W;
-export const WORLD_H = MAP_H;
+// 内置关卡尺寸（固定 3600×1600；自定义地图可以更大，见 mapdef.js）
+export const WORLD_W = 3600;
+export const WORLD_H = 1600;
 
 export const SPAWN = { x: 1800, y: 1240 };
 
@@ -62,7 +63,22 @@ const LANTERNS = [
   { x: 2100, y: 588, drop: 16 },
 ];
 
-// 生成内置地图定义（形状均为矩形）
+// 内置关卡上的装饰模型（纯视觉，不挡路）
+const BUILTIN_PROPS = [
+  { type: 'tree', x: 130, y: 1240 },
+  { type: 'bush', x: 760, y: 1240 },
+  { type: 'lamp', x: 1340, y: 1240 },
+  { type: 'pine', x: 1470, y: 1240 },
+  { type: 'cactus', x: 2130, y: 1240 },
+  { type: 'sakura', x: 3420, y: 1240, flip: true },
+  { type: 'barrel', x: 3560, y: 1240 },
+  { type: 'crate', x: 700, y: 880 },
+  { type: 'crystal', x: 2480, y: 1240 },
+  { type: 'flag', x: 1850, y: 560 },
+  { type: 'lamp', x: 1690, y: 560, flip: true },
+];
+
+// 生成内置地图定义（形状均为矩形，背景为星夜主题）
 export function getBuiltinMapDef() {
   return normalizeMapDef({
     id: BUILTIN_ID,
@@ -70,7 +86,9 @@ export function getBuiltinMapDef() {
     name: '默认地图',
     w: WORLD_W,
     h: WORLD_H,
+    bg: 'night',
     solids: SOLIDS,
+    props: BUILTIN_PROPS,
   });
 }
 
@@ -142,12 +160,14 @@ export function createWorld(rawDef) {
     id: builtin ? BUILTIN_ID : def.id || 'custom',
     name: def.name,
     builtin,
+    bg: def.bg || 'night',
     w: def.w,
     h: def.h,
     spawn,
     spawnPoints,
     botSpawn,
     solids: cloneMapDef(def).solids,
+    props: def.props.map((p) => ({ ...p })),
     lanterns: builtin ? LANTERNS.map((l) => ({ ...l })) : [],
   };
 }

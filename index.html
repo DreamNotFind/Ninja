@@ -22,7 +22,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <span>原型 v0.8</span></p>
+      <p class="home-sub">夜战火柴人射击 · <span>原型 v0.9</span></p>
 
       <nav class="home-menu" aria-label="主菜单">
         <button type="button" id="home-play" class="home-btn primary">
@@ -36,7 +36,7 @@
           <span class="hb-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="9" height="7" rx="1.2" /><circle cx="17.2" cy="7.6" r="3.8" /><path d="M4 20l4.5-5 3.5 3.2L16 14l4 4.5" /></svg>
           </span>
-          <span class="hb-text"><b>地图编辑器</b><small>绘制矩形、椭圆、多边形，保存本地并应用到对局</small></span>
+          <span class="hb-text"><b>地图编辑器</b><small>更大尺寸、8 种背景、15 种材质与树/箱子等模型</small></span>
           <span class="hb-arrow" aria-hidden="true">→</span>
         </button>
         <button type="button" id="home-settings" class="home-btn">
@@ -57,6 +57,7 @@
       <footer class="home-foot">
         <span><kbd>A</kbd><kbd>D</kbd> 移动</span>
         <span><kbd>W</kbd> 跳 / 喷气上升</span>
+        <span><kbd>1</kbd><kbd>2</kbd> / <kbd>Q</kbd> 主 / 副武器</span>
         <span><kbd>左键</kbd> 射击</span>
         <span><kbd>右键</kbd> 喷气</span>
         <span><kbd>C</kbd> 蹲</span>
@@ -96,11 +97,29 @@
           <button type="button" class="ed-tool" data-tool="rect" title="矩形 (2)">矩形<kbd class="ed-k">2</kbd></button>
           <button type="button" class="ed-tool" data-tool="ellipse" title="圆 / 椭圆 (3)">椭圆<kbd class="ed-k">3</kbd></button>
           <button type="button" class="ed-tool" data-tool="poly" title="多边形 (4)">多边形<kbd class="ed-k">4</kbd></button>
+          <button type="button" class="ed-tool" data-tool="prop" title="放置模型 (6)">模型<kbd class="ed-k">6</kbd></button>
           <button type="button" class="ed-tool" data-tool="eraser" title="橡皮擦 (5)">橡皮擦<kbd class="ed-k">5</kbd></button>
         </div>
 
+        <h3 class="ed-side-title">地图尺寸</h3>
+        <div class="ed-size">
+          <select id="ed-preset" class="ed-select" title="尺寸档位"></select>
+          <div class="ed-size-row">
+            <input id="ed-w" type="number" min="800" max="12000" step="100" inputmode="numeric" title="地图宽度（800–12000）" />
+            <span>×</span>
+            <input id="ed-h" type="number" min="600" max="6000" step="100" inputmode="numeric" title="地图高度（600–6000）" />
+          </div>
+          <button type="button" id="ed-apply-size" class="ed-btn small" title="应用上面的宽高到当前地图（可撤销）">应用尺寸</button>
+        </div>
+
+        <h3 class="ed-side-title">背景</h3>
+        <div id="ed-bgs" class="ed-bgs"></div>
+
         <h3 class="ed-side-title">材质</h3>
         <div id="ed-mats" class="ed-mats"></div>
+
+        <h3 class="ed-side-title">模型<small class="ed-side-note">装饰 · 不碰撞</small></h3>
+        <div id="ed-props" class="ed-props"></div>
 
         <h3 class="ed-side-title">视图</h3>
         <label class="ed-check"><input type="checkbox" id="ed-snap" checked /> 吸附 10px 网格</label>
@@ -123,7 +142,7 @@
           <span id="ed-count" class="ed-count"></span>
         </div>
         <div id="ed-list" class="ed-list"></div>
-        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图下载为 .json 或读回本机文件；内置默认地图不可删除。</p>
+        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图（含背景与模型）下载为 .json 或读回本机文件；内置默认地图不可删除。<br />模型只做装饰、不参与碰撞；选择工具下可点选 / 框选 / 拖动模型，按 F 水平翻转，Delete 删除。</p>
       </aside>
     </div>
   </div>
@@ -147,7 +166,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag">原型 v0.8 · 主页 + 地图编辑器 + 单机</span>
+        <span class="tag">原型 v0.9 · 主副武器 + 大地图 + 模型</span>
       </header>
 
       <div class="score" aria-label="战绩">
@@ -178,11 +197,25 @@
         </div>
 
         <div class="weapon-box">
-          <canvas id="gun-preview" width="200" height="88"></canvas>
-          <div class="weapon-info">
-            <span id="weapon-name" class="weapon-name">突击步枪</span>
-            <span class="ammo"><b id="ammo-cur">30</b><i>/</i><span id="ammo-max">30</span></span>
-            <span id="reload-tip" class="reload-tip"></span>
+          <div id="weapon-slots" class="weapon-slots">
+            <button type="button" class="ws" data-slot="primary" title="主武器（按 1 切换）">
+              <kbd class="ws-key">1</kbd>
+              <canvas class="ws-art" width="120" height="50"></canvas>
+              <span class="ws-meta"><b class="ws-name">—</b><i class="ws-ammo">0/0</i></span>
+            </button>
+            <button type="button" class="ws" data-slot="secondary" title="副武器（按 2 切换）">
+              <kbd class="ws-key">2</kbd>
+              <canvas class="ws-art" width="120" height="50"></canvas>
+              <span class="ws-meta"><b class="ws-name">—</b><i class="ws-ammo">0/0</i></span>
+            </button>
+          </div>
+          <div class="weapon-main">
+            <canvas id="gun-preview" width="200" height="88"></canvas>
+            <div class="weapon-info">
+              <span id="weapon-name" class="weapon-name">突击步枪</span>
+              <span class="ammo"><b id="ammo-cur">30</b><i>/</i><span id="ammo-max">30</span></span>
+              <span id="reload-tip" class="reload-tip"></span>
+            </div>
           </div>
         </div>
       </section>
@@ -247,15 +280,15 @@
 
       <section class="menu-page" data-page="keys" hidden>
         <h2>按键</h2>
-        <p class="menu-sub">点击「修改」后按下新按键；Esc 取消。左键射击、右键喷气固定为鼠标；换枪在阵亡后点击屏幕中央的武器列表选择，不设快捷键。地图为按住显示、松开收起。</p>
+        <p class="menu-sub">点击「修改」后按下新按键；Esc 取消。左键射击、右键喷气固定为鼠标。局内按 1 切换主武器、按 2 切换副武器、按 Q 快速互换；阵亡后点击屏幕中央的武器列表更换任意槽位的武器。地图为按住显示、松开收起。</p>
         <div id="key-list" class="key-list"></div>
         <button type="button" id="reset-keys" class="menu-btn">恢复默认按键</button>
       </section>
 
       <section class="menu-page" data-page="armory" hidden>
         <h2>武器库</h2>
-        <p class="menu-sub">共 <b id="armory-count">4</b> 把武器。存活时武器锁定，阵亡后在屏幕中央的武器列表里点击切换；数据为单发/单颗弹丸数值，命中头部按「爆头」倍率加成，射程与弹速单位为 px。</p>
-        <div id="armory-grid" class="armory-grid"></div>
+        <p class="menu-sub">共 <b id="armory-count">13</b> 把武器：8 把主武器 + 5 把副武器。每局同时携带 1 主 1 副，按 <b>1</b> / <b>2</b> 切换、<b>Q</b> 互换；阵亡后在屏幕中央的武器列表里点击更换对应槽位。数据为单发/单颗弹丸数值，命中头部按「爆头」倍率加成，射程与弹速单位为 px。</p>
+        <div id="armory-grid" class="armory-groups"></div>
       </section>
 
       <button type="button" id="menu-close" class="menu-close" aria-label="关闭菜单">×</button>

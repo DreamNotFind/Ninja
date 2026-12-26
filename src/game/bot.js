@@ -5,6 +5,7 @@ import { updatePlayer, getShoulderPoint } from './player.js';
 import { raycastSolids } from './combat.js';
 import { shapeTopAt } from './geometry.js';
 import { WEAPONS } from './weapons.js';
+import { switchSlot } from './loadout.js';
 
 const RISE_PER_ENERGY = 14; // 喷气上升每点能量大约能升多少 px（实际约 17，取值留余量）
 const CRUISE_COST = 0.045; // 平飞巡航每 px 大约耗多少能量
@@ -24,6 +25,7 @@ export function createBotState() {
     restT: 0, // 点射间隔（歇火）
     firePulse: 0, // 半自动武器点射节流
     aggroT: 1.0, // 进场/重生后的反应时间，期间只走位不开枪
+    swapCd: 0, // 切主/副武器的冷却
     assault: false, // 强攻中：目标在比自己高的位置，准备飞上去
     plan: null, // 强攻计划：{ x: 起飞列, baseY: 起飞高度, goalY: 目标层基准高度, cruiseY: 实际巡航高度, phase: 'walk'|'ascend'|'cruise'|'drop' }
   };
@@ -344,10 +346,31 @@ export function updateBot(match, bot, dt) {
     else ai.flyT = 0;
   }
 
+  // 主 / 副武器切换：换弹或打空时贴脸切另一把；拿火箭筒贴脸时切副武器；副武器对枪时距离拉开切回主武器
+  ai.swapCd -= dt;
+  if (ai.swapCd <= 0 && target.alive && bot.slots) {
+    const other = bot.slot === 'primary' ? 'secondary' : 'primary';
+    const os = bot.slots[other];
+    const otherOk = os && WEAPONS[os.weapon] && os.ammo > 0;
+    const curEmpty = bot.reloadT > 0 || bot.ammo <= 0;
+    let want = false;
+    if (otherOk) {
+      if (curEmpty && hasLos && dist < 560) want = true;
+      else if (weapon.explode && hasLos && dist < 300) want = true;
+      else if (bot.slot === 'secondary' && hasLos && dist > 780 && bot.slots.primary.ammo > 0) want = true;
+    }
+    if (want && switchSlot(match, bot, other)) ai.swapCd = 1.1;
+  }
+
   // 开火：连发武器打点射（0.25~0.45s），然后歇 0.35~0.85s；单发武器按节奏点
+  // 火箭筒贴脸不开火（避免自伤），交给上面的切枪逻辑换副武器
   bot.trigger = false;
   bot.triggerPressed = false;
-  const canShoot = hasLos && dist < 1100 && ai.restT <= 0 && ai.aggroT <= 0 && bot.reloadT <= 0 && bot.ammo > 0;
+  const curW = WEAPONS[bot.weapon];
+  const explosiveUnsafe = !!curW.explode && dist < 300;
+  const rangeOk = dist < Math.min(1100, curW.range * 0.95 + 120);
+  const canShoot =
+    hasLos && rangeOk && !explosiveUnsafe && ai.restT <= 0 && ai.aggroT <= 0 && bot.reloadT <= 0 && bot.ammo > 0;
   if (canShoot) {
     const aimOk = Math.abs(diff) < 0.2;
     if (weapon.auto) {

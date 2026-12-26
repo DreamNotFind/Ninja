@@ -92,6 +92,9 @@ export function createPlayer(x, y) {
     rollUsed: false, // 本次喷气是否已用过翻滚
     rollDirX: 0,
     rollDirY: 0,
+    // 冰系减速状态（被冰冻枪命中）
+    slowT: 0, // 剩余减速时间
+    slowAmt: 0, // 减速比例 0..1
   };
 }
 
@@ -173,6 +176,12 @@ export function updatePlayer(p, ctl, dt, world) {
   p.airBlend += ((p.onGround ? 0 : 1) - p.airBlend) * damp(14, dt);
   p.rollT = Math.max(0, p.rollT - dt);
   if (!ctl.jet) p.rollUsed = false; // 松开右键结束这次喷气，下次可再翻滚
+  // 减速状态（冰冻枪）：逐渐恢复
+  if (p.slowT > 0) {
+    p.slowT = Math.max(0, p.slowT - dt);
+    if (p.slowT === 0) p.slowAmt = 0;
+  }
+  const slowK = 1 - (p.slowT > 0 ? p.slowAmt || 0 : 0);
 
   // ---- 姿态：趴 > 蹲 > 站；起立/起身前先检测头顶空间，不够就继续趴/蹲 ----
   const room = ceilingRoom(p, world);
@@ -236,7 +245,7 @@ export function updatePlayer(p, ctl, dt, world) {
   } else if (canJet && effProne) {
     // 趴姿喷气：沿朝向（或按下的左右方向）主要往前飞，略带一点向上
     const dir = wish !== 0 ? wish : p.facing;
-    p.vx = moveToward(p.vx, dir * P.JET_PRONE_SPEED, P.JET_PRONE_ACCEL * dt);
+    p.vx = moveToward(p.vx, dir * P.JET_PRONE_SPEED * slowK, P.JET_PRONE_ACCEL * dt);
     p.vy = moveToward(p.vy, -P.JET_PRONE_UP, P.JET_PRONE_ACCEL * dt);
     p.jetWX = dir;
     p.jetWY = 0.12;
@@ -250,7 +259,7 @@ export function updatePlayer(p, ctl, dt, world) {
       skipGravity = true;
     }
     if (wish !== 0) {
-      p.vx = moveToward(p.vx, wish * P.JET_MOVE_SPEED, P.JET_MOVE_ACCEL * dt);
+      p.vx = moveToward(p.vx, wish * P.JET_MOVE_SPEED * slowK, P.JET_MOVE_ACCEL * dt);
     } else if (!p.onGround) {
       p.vx *= Math.exp(-P.JET_AIR_DRAG * dt);
     }
@@ -282,7 +291,7 @@ export function updatePlayer(p, ctl, dt, world) {
   // ---- 常规水平移动（没被喷气/翻滚接管时） ----
   const horizontalHandled = p.rollT > 0 || (canJet && (effProne || wish !== 0));
   if (!horizontalHandled) {
-    const maxSpeed = effProne ? P.PRONE_SPEED : effCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED;
+    const maxSpeed = (effProne ? P.PRONE_SPEED : effCrouch ? P.CROUCH_SPEED : P.MOVE_SPEED) * slowK;
     let rate;
     if (p.onGround) {
       if (wish !== 0) {

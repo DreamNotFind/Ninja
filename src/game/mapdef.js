@@ -1,18 +1,34 @@
 // 地图定义（纯数据，无 DOM 依赖）：校验/规范化、新建模板与深拷贝。
-// 地图尺寸默认 3600×1600（与内置地图一致），可存任意数量的矩形/椭圆/多边形实体。
+// 支持更大的地图（最宽 12000、最高 6000）、15 种材质、8 种背景主题、装饰模型 props（不参与碰撞）。
 import { clamp } from '../core/math.js';
 import { normalizeMaterial } from './materials.js';
+import { normalizeBackground, DEFAULT_BACKGROUND } from './backgrounds.js';
+import { PROP_IDS } from './props.js';
 
-export const MAP_W = 3600;
-export const MAP_H = 1600;
-export const MAX_SOLIDS = 400;
+export const MAP_W = 5600; // 新建地图默认尺寸（比内置地图更大）
+export const MAP_H = 2400;
+export const MAP_MIN_W = 800;
+export const MAP_MIN_H = 600;
+export const MAP_MAX_W = 12000;
+export const MAP_MAX_H = 6000;
+export const MAX_SOLIDS = 600;
+export const MAX_PROPS = 300;
 export const MIN_SHAPE_SIZE = 6; // 实体包围盒最小边长（世界单位）
 export const MAX_POLY_POINTS = 64;
 export const NAME_MAX = 24;
 export const BUILTIN_ID = 'builtin';
 
+// 编辑器「地图尺寸」里的快捷档位
+export const MAP_PRESETS = [
+  { id: 'standard', name: '标准', w: 3600, h: 1600 },
+  { id: 'large', name: '大', w: 5600, h: 2400 },
+  { id: 'huge', name: '超大', w: 8400, h: 3200 },
+  { id: 'mega', name: '巨型', w: 12000, h: 4800 },
+];
+
 const num = (v, fb) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
 const r2 = (v) => Math.round(v * 100) / 100;
+const PROP_SET = new Set(PROP_IDS);
 
 function sanitizeRect(it, mat) {
   let x = num(it.x, NaN);
@@ -66,11 +82,32 @@ function sanitizePoly(it, mat) {
   return { shape: 'poly', mat, points, x: r2(minX), y: r2(minY), w, h };
 }
 
-// 把一个（可能来自 localStorage/旧数据的）对象规范化成合法地图定义；非法形状会被丢弃
+// 装饰模型：{ type, x, y, flip }；(x,y) 是底部落地点，夹在地图范围内
+function sanitizeProps(list, w, h) {
+  const out = [];
+  if (!Array.isArray(list)) return out;
+  for (const it of list) {
+    if (out.length >= MAX_PROPS) break;
+    if (!it || typeof it !== 'object') continue;
+    if (typeof it.type !== 'string' || !PROP_SET.has(it.type)) continue;
+    const x = num(it.x, NaN);
+    const y = num(it.y, NaN);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out.push({
+      type: it.type,
+      x: r2(clamp(x, 0, w)),
+      y: r2(clamp(y, 0, h)),
+      flip: !!it.flip,
+    });
+  }
+  return out;
+}
+
+// 把一个（可能来自 localStorage/旧数据的）对象规范化成合法地图定义；非法形状/模型会被丢弃
 export function normalizeMapDef(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  const w = Math.round(clamp(num(r.w, MAP_W), 800, 6000));
-  const h = Math.round(clamp(num(r.h, MAP_H), 600, 4000));
+  const w = Math.round(clamp(num(r.w, MAP_W), MAP_MIN_W, MAP_MAX_W));
+  const h = Math.round(clamp(num(r.h, MAP_H), MAP_MIN_H, MAP_MAX_H));
   const rawName = typeof r.name === 'string' ? r.name.replace(/\s+/g, ' ').trim() : '';
   const name = (rawName || '未命名地图').slice(0, NAME_MAX);
 
@@ -91,7 +128,9 @@ export function normalizeMapDef(raw) {
     name,
     w,
     h,
+    bg: normalizeBackground(r.bg),
     solids,
+    props: sanitizeProps(r.props, w, h),
   };
   if (r.builtin === true) out.builtin = true;
   if (Number.isFinite(r.updatedAt)) out.updatedAt = r.updatedAt;
@@ -102,13 +141,18 @@ export function cloneMapDef(def) {
   return normalizeMapDef(JSON.parse(JSON.stringify(def)));
 }
 
-// 新建空白地图：自带一条地面（地面材质），可直接开始绘制或删掉重画
-export function createBlankMap(name = '我的地图') {
+// 新建空白地图：默认 5600×2400，自带一条地面（地面材质），可直接开始绘制或删掉重画
+export function createBlankMap(name = '我的地图', w = MAP_W, h = MAP_H) {
+  const W = Math.round(clamp(num(w, MAP_W), MAP_MIN_W, MAP_MAX_W));
+  const H = Math.round(clamp(num(h, MAP_H), MAP_MIN_H, MAP_MAX_H));
+  const gh = Math.min(360, Math.max(120, Math.round(H * 0.18)));
   return normalizeMapDef({
     id: null,
     name,
-    w: MAP_W,
-    h: MAP_H,
-    solids: [{ shape: 'rect', mat: 'ground', x: 0, y: 1240, w: MAP_W, h: 360 }],
+    w: W,
+    h: H,
+    bg: DEFAULT_BACKGROUND,
+    solids: [{ shape: 'rect', mat: 'ground', x: 0, y: H - gh, w: W, h: gh }],
+    props: [],
   });
 }

@@ -182,7 +182,9 @@ export function serializeMapFile(def) {
       name: d.name,
       w: d.w,
       h: d.h,
+      bg: d.bg,
       solids: d.solids,
+      props: d.props,
     },
     null,
     2
@@ -201,7 +203,7 @@ export function parseMapFile(text) {
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '不是地图文件' };
   if (!Array.isArray(raw.solids)) return { ok: false, error: '不是地图文件：缺少图形列表' };
-  const def = normalizeMapDef({ name: raw.name, w: raw.w, h: raw.h, solids: raw.solids });
+  const def = normalizeMapDef({ name: raw.name, w: raw.w, h: raw.h, bg: raw.bg, solids: raw.solids, props: raw.props });
   if (def.solids.length === 0) return { ok: false, error: '文件里没有可用的图形' };
   def.id = null;
   return { ok: true, def };

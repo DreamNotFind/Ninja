@@ -84,53 +84,82 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   function buildArmory() {
     el.armoryGrid.innerHTML = '';
     armoryCards.length = 0;
-    WEAPONS.forEach((w, i) => {
-      const card = document.createElement('article');
-      card.className = 'armory-card';
-      card.style.setProperty('--wc', w.color);
-
-      const art = document.createElement('div');
-      art.className = 'armory-art';
-      art.appendChild(createGunArt(w.id, palette, w.color, 240, 104));
-
-      const head = document.createElement('div');
-      head.className = 'armory-head';
+    const groups = [
+      { slot: 'primary', title: '主武器', note: '按 1 切换' },
+      { slot: 'secondary', title: '副武器', note: '按 2 切换' },
+    ];
+    for (const g of groups) {
+      const items = [];
+      WEAPONS.forEach((w, i) => {
+        if ((w.slot || 'primary') === g.slot) items.push({ w, i });
+      });
+      const sec = document.createElement('section');
+      sec.className = 'armory-group';
+      sec.dataset.slot = g.slot;
       const title = document.createElement('h3');
-      title.textContent = w.name;
-      const kind = document.createElement('span');
-      kind.className = 'armory-type';
-      kind.textContent = weaponKind(w);
-      const eq = document.createElement('span');
-      eq.className = 'armory-eq';
-      eq.textContent = '已装备';
-      head.append(title, kind, eq);
+      title.className = 'armory-group-title';
+      title.textContent = `${g.title}（${items.length}）`;
+      const note = document.createElement('small');
+      note.textContent = `${g.note} · 存活时按 Q 在主 / 副武器间互换；阵亡后也可点击下方卡片更换`;
+      title.appendChild(note);
+      const grid = document.createElement('div');
+      grid.className = 'armory-grid';
 
-      const stats = document.createElement('div');
-      stats.className = 'armory-stats';
-      for (const row of weaponStatRows(w)) {
-        const item = document.createElement('div');
-        item.title = row.hint || '';
-        if (row.hot) item.className = 'hot';
-        const label = document.createElement('span');
-        label.textContent = row.label;
-        const val = document.createElement('b');
-        val.textContent = row.value;
-        item.append(label, val);
-        stats.appendChild(item);
+      for (const { w, i } of items) {
+        const card = document.createElement('article');
+        card.className = 'armory-card';
+        card.style.setProperty('--wc', w.color);
+
+        const art = document.createElement('div');
+        art.className = 'armory-art';
+        art.appendChild(createGunArt(w.id, palette, w.color, 240, 104));
+
+        const head = document.createElement('div');
+        head.className = 'armory-head';
+        const nameEl = document.createElement('h3');
+        nameEl.textContent = w.name;
+        const kind = document.createElement('span');
+        kind.className = 'armory-type';
+        kind.textContent = weaponKind(w);
+        const eq = document.createElement('span');
+        eq.className = 'armory-eq';
+        eq.textContent = '已装备';
+        head.append(nameEl, kind, eq);
+
+        const desc = document.createElement('p');
+        desc.className = 'armory-desc';
+        desc.textContent = w.desc || '';
+
+        const stats = document.createElement('div');
+        stats.className = 'armory-stats';
+        for (const row of weaponStatRows(w)) {
+          const item = document.createElement('div');
+          item.title = row.hint || '';
+          if (row.hot) item.className = 'hot';
+          const label = document.createElement('span');
+          label.textContent = row.label;
+          const val = document.createElement('b');
+          val.textContent = row.value;
+          item.append(label, val);
+          stats.appendChild(item);
+        }
+
+        card.append(art, head, desc, stats);
+        card.addEventListener('click', () => card.blur());
+        grid.appendChild(card);
+        armoryCards.push(card);
       }
-
-      card.append(art, head, stats);
-      card.addEventListener('click', () => card.blur());
-      el.armoryGrid.appendChild(card);
-      armoryCards.push(card);
-    });
+      sec.append(title, grid);
+      el.armoryGrid.appendChild(sec);
+    }
     if (el.armoryCount) el.armoryCount.textContent = String(WEAPONS.length);
   }
 
-  // 刷新「已装备」标记（打开菜单、换枪后都会同步）
+  // 刷新「已装备」标记（打开菜单、切枪后都会同步）：getEquipped 可返回单个下标或下标数组（主 + 副武器）
   function refreshArmory() {
-    const cur = getEquipped ? getEquipped() : -1;
-    armoryCards.forEach((c, i) => c.classList.toggle('equipped', i === cur));
+    const cur = getEquipped ? getEquipped() : [];
+    const list = Array.isArray(cur) ? cur : [cur];
+    armoryCards.forEach((c, i) => c.classList.toggle('equipped', list.includes(i)));
   }
 
   // ---------- 按键 ----------

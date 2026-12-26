@@ -5,6 +5,7 @@ import { raycastSolids } from '../game/combat.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
 import { drawSolid } from './solidart.js';
+import { drawProp } from './propart.js';
 import { drawMapOverlay } from './mapview.js';
 
 const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -13,7 +14,17 @@ export class Renderer {
   constructor(canvas, ctx) {
     this.canvas = canvas;
     this.ctx = ctx;
-    this.bg = createBackground();
+    this.bgId = null;
+    this.bg = createBackground('night');
+  }
+
+  // 按世界的背景主题懒加载背景数据（星星/粒子布局）
+  backgroundFor(id) {
+    if (this.bgId !== id) {
+      this.bgId = id;
+      this.bg = createBackground(id || 'night');
+    }
+    return this.bg;
   }
 
   // state: { world, match, camera, view, time, mapOpen, mouse:{x,y} }
@@ -21,9 +32,9 @@ export class Renderer {
     const { world, match, camera, view, time } = state;
     const ctx = this.ctx;
 
-    // ---- 屏幕空间：背景 ----
+    // ---- 屏幕空间：背景（按地图选择的主题） ----
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-    drawBackdrop(ctx, view, camera, time, this.bg);
+    drawBackdrop(ctx, view, camera, time, this.backgroundFor(world.bg));
 
     // ---- 世界空间：镜头变换（叠加受击/击杀时的震动偏移） ----
     ctx.save();
@@ -44,16 +55,26 @@ export class Renderer {
       drawSolid(ctx, s);
     }
 
+    // 装饰模型（树、箱子、路灯...）：纯视觉、不参与碰撞
+    if (world.props && world.props.length) {
+      for (const pr of world.props) {
+        if (pr.x + 170 < vx0 || pr.x - 170 > vx1) continue;
+        if (pr.y + 20 < vy0 || pr.y - 260 > vy1) continue;
+        drawProp(ctx, pr, time);
+      }
+    }
+
     drawLanterns(ctx, world, time);
 
     // 子弹画在地形之上、角色之下
-    drawBullets(ctx, match);
+    drawBullets(ctx, match, time);
 
     // 角色：先影子，再本体，最后血条/名字
     for (const p of match.players) {
       if (!p.alive) continue;
       drawPlayerShadow(ctx, p, world);
       drawNinja(ctx, p, time);
+      if (p.slowT > 0) drawFrost(ctx, p, time);
     }
     for (const p of match.players) {
       if (!p.alive) continue;
@@ -185,6 +206,34 @@ function drawPlayerShadow(ctx, p, world) {
   ctx.fill();
 }
 
+// 被冰冻减速：脚下冰环 + 环绕的冰晶碎点
+function drawFrost(ctx, p, time) {
+  const cx = p.x;
+  const cy = p.y - p.height * 0.45;
+  const pulse = 0.7 + 0.3 * Math.sin(time * 9 + p.x * 0.05);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(143, 232, 255, ${0.55 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, p.y - 3, 17, 6, 0, 0, TAU);
+  ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    const a = time * 2.6 + (i / 4) * TAU;
+    const x = cx + Math.cos(a) * 18;
+    const y = cy + Math.sin(a) * p.height * 0.55;
+    ctx.fillStyle = `rgba(200, 245, 255, ${0.6 + 0.35 * Math.sin(a * 2)})`;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + 2.4, y);
+    ctx.lineTo(x, y + 4);
+    ctx.lineTo(x - 2.4, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawNameplate(ctx, p) {
   const cx = p.x;
   const top = p.y - p.height - 15;
@@ -211,35 +260,141 @@ function drawNameplate(ctx, p) {
   ctx.fill();
 }
 
-function drawBullets(ctx, match) {
+function hexToRgb(hex) {
+  const s = String(hex || '').replace('#', '');
+  if (s.length === 3) return [parseInt(s[0] + s[0], 16), parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16)];
+  return [parseInt(s.slice(0, 2), 16) || 255, parseInt(s.slice(2, 4), 16) || 200, parseInt(s.slice(4, 6), 16) || 120];
+}
+function hexA(hex, a) {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+// 普通弹道拖尾
+function drawTracer(ctx, b, nx, ny, len, lw, glowW) {
+  const tx = b.x - nx * len;
+  const ty = b.y - ny * len;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = b.color;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = glowW;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, Math.max(1.4, lw * 0.86), 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBullets(ctx, match, time = 0) {
   for (const b of match.bullets) {
+    const kind = b.kind || 'bullet';
     const sp = Math.hypot(b.vx, b.vy) || 1;
     const nx = b.vx / sp;
     const ny = b.vy / sp;
-    const len = Math.min(34, sp * 0.007 + 8);
-    const tx = b.x - nx * len;
-    const ty = b.y - ny * len;
 
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = b.color;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 6.5;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, 1.9, 0, TAU);
-    ctx.fill();
-    ctx.restore();
+    if (kind === 'rocket') {
+      const ang = Math.atan2(b.vy, b.vx);
+      // 尾焰
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(ang);
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createLinearGradient(-36, 0, 4, 0);
+      g.addColorStop(0, 'rgba(255, 110, 40, 0)');
+      g.addColorStop(0.55, 'rgba(255, 150, 60, 0.62)');
+      g.addColorStop(1, 'rgba(255, 236, 170, 0.95)');
+      ctx.fillStyle = g;
+      const fl = 0.85 + 0.3 * Math.sin(time * 40 + b.x * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(-36 * fl, 0);
+      ctx.lineTo(-4, -5);
+      ctx.lineTo(2, 0);
+      ctx.lineTo(-4, 5);
+      ctx.closePath();
+      ctx.fill();
+      // 弹体
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#343d58';
+      rr(ctx, -12, -4.2, 20, 8.4, 3);
+      ctx.fill();
+      ctx.fillStyle = '#ff7a45';
+      ctx.beginPath();
+      ctx.moveTo(7, -4.2);
+      ctx.lineTo(16, 0);
+      ctx.lineTo(7, 4.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffd166';
+      rr(ctx, -12, -5.8, 4.6, 11.6, 1.4);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+      rr(ctx, -3, -3, 7, 1.8, 0.9);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    if (kind === 'beam') {
+      drawTracer(ctx, b, nx, ny, Math.min(110, sp * 0.012 + 16), 2.8, 9);
+      continue;
+    }
+
+    if (kind === 'flame') {
+      const t = b.maxLife ? clamp(b.life / b.maxLife, 0, 1) : 0.6;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.2 + 0.45 * t;
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 3 + 5 * t, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 0.85 * t;
+      ctx.fillStyle = '#fff1c4';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 1.4 + 2.2 * t, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    if (kind === 'cryo') {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(Math.atan2(b.vy, b.vx));
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(0, -2.8);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(0, 2.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.beginPath();
+      ctx.moveTo(5.4, 0);
+      ctx.lineTo(0, -1.4);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(0, 1.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    const len = Math.min(34, sp * 0.007 + 8);
+    drawTracer(ctx, b, nx, ny, len, 2.2, 6.5);
   }
 }
 
@@ -255,11 +410,27 @@ function drawParticles(ctx, match) {
   ctx.globalAlpha = 1;
 }
 
-// 冲击波圆环（击杀 / 爆头）：从 r0 扩散到 r1，加色混合带发光
+// 冲击波圆环（击杀 / 爆头）与爆炸闪光：从 r0 扩散到 r1，加色混合带发光
 function drawEffects(ctx, match) {
   for (const e of match.effects) {
-    if (e.type !== 'ring') continue;
     const a = clamp(e.life / e.maxLife, 0, 1);
+    if (e.type === 'flash') {
+      const r = e.r * (1.25 - 0.25 * a);
+      const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
+      g.addColorStop(0, `rgba(255, 250, 232, ${0.92 * a})`);
+      g.addColorStop(0.32, hexA(e.color, 0.78 * a));
+      g.addColorStop(0.7, hexA(e.color, 0.28 * a));
+      g.addColorStop(1, hexA(e.color, 0));
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, r, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+    if (e.type !== 'ring') continue;
     const t = 1 - a;
     const ease = 1 - (1 - t) * (1 - t); // 先快后慢
     const r = e.r0 + (e.r1 - e.r0) * ease;

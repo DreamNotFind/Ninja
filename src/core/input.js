@@ -5,6 +5,9 @@ export const ACTIONS = [
   { id: 'jump', label: '跳跃 / 喷气上升' },
   { id: 'crouch', label: '下蹲' },
   { id: 'prone', label: '趴下' },
+  { id: 'primary', label: '主武器（按 1 切换）' },
+  { id: 'secondary', label: '副武器（按 2 切换）' },
+  { id: 'swap', label: '切换主 / 副武器' },
   { id: 'reload', label: '换弹' },
   { id: 'map', label: '地图（按住显示）' },
   { id: 'menu', label: '菜单' },
@@ -16,6 +19,9 @@ export const DEFAULT_BINDINGS = {
   jump: ['KeyW', 'ArrowUp', 'Space'], // 主键 W；方向键上 / 空格也可跳
   crouch: ['KeyC', 'ArrowDown', 'KeyS'], // 主键 C；S / ↓ 也可蹲
   prone: ['KeyX'],
+  primary: ['Digit1', 'Numpad1'],
+  secondary: ['Digit2', 'Numpad2'],
+  swap: ['KeyQ'],
   reload: ['KeyR'],
   map: ['KeyM'],
   menu: ['Escape'],
@@ -92,8 +98,8 @@ export function saveBindings(b) {
   }
 }
 
-// 叠在画面上的可点击 UI（菜单、阵亡选枪列表）：这些区域里的鼠标操作不算开火/喷气
-const UI_SELECTOR = '#menu, #death-picker';
+// 叠在画面上的可点击 UI（菜单、阵亡选枪列表、左下角武器槽位按钮）：这些区域里的鼠标操作不算开火/喷气
+const UI_SELECTOR = '#menu, #death-picker, .weapon-slots';
 
 function inUi(target) {
   return !!(target && target.closest && target.closest(UI_SELECTOR));

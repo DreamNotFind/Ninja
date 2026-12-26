@@ -255,12 +255,21 @@ function drawGeneric(ctx, s, matId, strokeScale) {
   ctx.fill();
   ctx.clip();
 
-  switch (matId) {
+  switch (m.tex || matId) {
     case 'ground': textureGround(ctx, x, y, w, h); break;
     case 'block': textureBlock(ctx, x, y, w, h); break;
     case 'crate': textureCrate(ctx, x, y, w, h); break;
     case 'plat': texturePlat(ctx, x, y, w, h); break;
     case 'metal': textureMetal(ctx, x, y, w, h); break;
+    case 'brick': textureBrick(ctx, x, y, w, h); break;
+    case 'wood': textureWood(ctx, x, y, w, h); break;
+    case 'sand': textureSand(ctx, x, y, w, h); break;
+    case 'moss': textureMoss(ctx, x, y, w, h); break;
+    case 'ice': textureIce(ctx, x, y, w, h); break;
+    case 'gold': textureGold(ctx, x, y, w, h); break;
+    case 'obsidian': textureObsidian(ctx, x, y, w, h); break;
+    case 'lava': textureLava(ctx, x, y, w, h); break;
+    case 'neon': textureNeon(ctx, x, y, w, h); break;
     case 'stone':
     default: textureStone(ctx, x, y, w, h); break;
   }
@@ -431,6 +440,414 @@ function textureStone(ctx, x, y, w, h) {
   }
 }
 
+// ---------- 新增材质纹理：暗色系（黑曜石 / 熔岩 / 霓虹块）与亮色系（红砖 / 木板 / 砂岩 / 苔石 / 冰晶 / 黄金） ----------
+
+// 红砖：错缝砌筑 + 砖块明暗差异 + 灰浆缝和砖面高光
+function textureBrick(ctx, x, y, w, h) {
+  const bh = 22;
+  const bw = 44;
+  const rows = Math.min(Math.ceil(h / bh) + 1, 44);
+  const cols = Math.min(Math.ceil(w / bw) + 2, 64);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * bh;
+    if (yy > y + h) break;
+    const cut = yy + bh > y + h ? y + h - yy : bh;
+    // 横缝
+    ctx.fillStyle = 'rgba(58, 20, 12, 0.42)';
+    ctx.fillRect(x, yy, w, 1.8);
+    const off = r % 2 ? bw / 2 : 0;
+    const start = x - bw + off;
+    for (let c = 0; c < cols; c++) {
+      const bx = start + c * bw;
+      if (bx > x + w) break;
+      if (bx + bw < x) continue;
+      const x0 = Math.max(x, bx);
+      const x1 = Math.min(x + w, bx + bw);
+      if (x1 - x0 < 1) continue;
+      // 竖缝
+      ctx.fillStyle = 'rgba(58, 20, 12, 0.42)';
+      ctx.fillRect(bx - 0.9, yy, 1.8, cut);
+      const hv = hash2(Math.round(bx * 0.37), r * 7 + 3);
+      if (hv > 0.52) {
+        ctx.fillStyle = `rgba(255, 214, 178, ${0.05 + (hv - 0.52) * 0.34})`;
+        ctx.fillRect(x0 + 1, yy + 2, x1 - x0 - 2, cut - 2);
+      } else if (hv < 0.3) {
+        ctx.fillStyle = 'rgba(46, 12, 10, 0.17)';
+        ctx.fillRect(x0 + 1, yy + 2, x1 - x0 - 2, cut - 2);
+      }
+      // 砖面高光 / 底边阴影
+      ctx.fillStyle = 'rgba(255, 232, 206, 0.2)';
+      ctx.fillRect(x0 + 1.6, yy + 2.2, x1 - x0 - 3.2, 1.6);
+      ctx.fillStyle = 'rgba(46, 12, 10, 0.2)';
+      ctx.fillRect(x0 + 1.6, yy + Math.max(3, cut - 3), x1 - x0 - 3.2, 1.6);
+    }
+  }
+}
+
+// 木板：横向拼板 + 木纹曲线 + 接缝钉帽
+function textureWood(ctx, x, y, w, h) {
+  const bh = 27;
+  const rows = Math.min(Math.ceil(h / bh) + 1, 42);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * bh;
+    if (yy > y + h) break;
+    const cut = Math.min(bh, y + h - yy);
+    ctx.fillStyle = 'rgba(62, 36, 12, 0.36)';
+    ctx.fillRect(x, yy, w, 1.8);
+    // 木纹
+    ctx.strokeStyle = 'rgba(84, 48, 16, 0.24)';
+    ctx.lineWidth = 1.2;
+    for (let g = 0; g < 2; g++) {
+      const gy = yy + 8 + g * 10 + hash2(r * 5 + g, 11) * 2;
+      ctx.beginPath();
+      for (let xx = x; xx <= x + w; xx += 36) {
+        const oy = Math.sin(xx * 0.034 + r * 1.7 + g * 2.1) * 1.9;
+        if (xx === x) ctx.moveTo(xx, gy + oy);
+        else ctx.lineTo(xx, gy + oy);
+      }
+      ctx.stroke();
+    }
+    // 板缝与钉帽
+    const step = 130;
+    let cols = 0;
+    for (let xx = x + (r % 2 ? 84 : 34); xx < x + w && cols < 28; xx += step, cols++) {
+      ctx.fillStyle = 'rgba(62, 36, 12, 0.4)';
+      ctx.fillRect(xx, yy, 1.6, cut);
+      ctx.fillStyle = 'rgba(46, 26, 10, 0.55)';
+      ctx.beginPath();
+      ctx.arc(xx - 6, yy + cut / 2, 1.5, 0, TAU);
+      ctx.arc(xx + 7.5, yy + cut / 2, 1.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 236, 190, 0.5)';
+      ctx.beginPath();
+      ctx.arc(xx - 6.4, yy + cut / 2 - 0.5, 0.6, 0, TAU);
+      ctx.arc(xx + 7.1, yy + cut / 2 - 0.5, 0.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255, 238, 196, 0.16)';
+    ctx.fillRect(x, yy + 2, w, 1.5);
+  }
+  // 木节
+  const knots = Math.min(5, Math.max(2, Math.round((w * h) / 90000)));
+  for (let i = 0; i < knots; i++) {
+    const kx = x + hash2(i + 5, Math.round(x * 0.2)) * w;
+    const ky = y + hash2(i + 9, Math.round(y * 0.2)) * h;
+    ctx.strokeStyle = 'rgba(84, 48, 16, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(kx, ky, 6, 3.2, 0, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(kx, ky, 2.6, 1.4, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(84, 48, 16, 0.3)';
+    ctx.fill();
+  }
+}
+
+// 砂岩：风吹出的波浪层理 + 细沙颗粒
+function textureSand(ctx, x, y, w, h) {
+  const rows = Math.min(Math.ceil(h / 24) + 1, 46);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * 24;
+    if (yy > y + h) break;
+    ctx.strokeStyle = r % 2 ? 'rgba(110, 78, 36, 0.24)' : 'rgba(255, 248, 222, 0.3)';
+    ctx.lineWidth = r % 2 ? 2 : 1.4;
+    ctx.beginPath();
+    for (let xx = x; xx <= x + w; xx += 28) {
+      const oy = Math.sin(xx * 0.026 + r * 1.3) * 5 + Math.sin(xx * 0.061 + r * 0.7) * 2;
+      if (xx === x) ctx.moveTo(xx, yy + oy);
+      else ctx.lineTo(xx, yy + oy);
+    }
+    ctx.stroke();
+  }
+  // 细沙颗粒
+  const n = Math.min(90, Math.max(10, Math.round((w + h) / 34)));
+  for (let i = 0; i < n; i++) {
+    const px = x + hash2(i * 3 + 1, Math.round(x * 0.3)) * w;
+    const py = y + hash2(i * 3 + 2, Math.round(y * 0.3)) * h;
+    ctx.fillStyle = i % 3 ? 'rgba(120, 86, 42, 0.3)' : 'rgba(255, 250, 230, 0.5)';
+    ctx.fillRect(px, py, 1.8, 1.8);
+  }
+}
+
+// 苔石：圆润的浅色石块 + 青苔斑块
+function textureMoss(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.13) + Math.round(y * 0.29) * 7;
+  const n = Math.max(5, Math.min(26, Math.round((w + h) / 90)));
+  const maxR = Math.min(30, Math.max(8, Math.min(w, h) * 0.3));
+  for (let i = 0; i < n; i++) {
+    const cx = x + hash2(i * 3 + 1, seed) * w;
+    const cy = y + hash2(i * 3 + 2, seed + 5) * h;
+    const r = 8 + hash2(i * 3 + 3, seed + 11) * maxR;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r * 1.2, r * 0.9, (hash2(i, seed) - 0.5) * 0.8, 0, TAU);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(232, 248, 214, 0.14)' : 'rgba(40, 60, 34, 0.2)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(30, 48, 26, 0.24)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // 石块受光高光
+    ctx.strokeStyle = 'rgba(255, 255, 240, 0.28)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.15, cy - r * 0.12, r * 0.62, r * 0.4, 0, Math.PI * 1.05, Math.PI * 1.85);
+    ctx.stroke();
+  }
+  // 青苔斑块
+  const moss = Math.max(6, Math.min(40, Math.round((w + h) / 46)));
+  for (let i = 0; i < moss; i++) {
+    const mx = x + hash2(i * 7 + 3, seed + 17) * w;
+    const my = y + hash2(i * 7 + 4, seed + 23) * h;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(120, 170, 84, 0.42)' : 'rgba(86, 138, 64, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 4 + hash2(i, seed + 3) * 7, 3 + hash2(i + 1, seed + 4) * 4, hash2(i, seed) * 3, 0, TAU);
+    ctx.fill();
+  }
+}
+
+// 冰晶：亮色斜向反光带 + 冰裂纹 + 闪点
+function textureIce(ctx, x, y, w, h) {
+  // 斜向反光带
+  ctx.save();
+  for (let i = 0; i < 4; i++) {
+    const bx = x + w * (0.12 + i * 0.24) + hash2(i + 1, Math.round(x + y)) * 30;
+    const bw = 14 + hash2(i + 5, 9) * 26;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.beginPath();
+    ctx.moveTo(bx, y);
+    ctx.lineTo(bx + bw, y);
+    ctx.lineTo(bx + bw - h * 0.7, y + h);
+    ctx.lineTo(bx - h * 0.7, y + h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // 冰裂纹
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.lineJoin = 'round';
+  const n = Math.min(8, Math.max(3, Math.round((w + h) / 150)));
+  for (let i = 0; i < n; i++) {
+    const sx = x + hash2(i + 21, 7) * w;
+    const sy = y + hash2(i + 31, 13) * h;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (hash2(i + 41, 3) - 0.5) * w * 0.45, sy + (hash2(i + 51, 5) - 0.5) * h * 0.5);
+    ctx.lineTo(sx + (hash2(i + 61, 9) - 0.5) * w * 0.65, sy + (hash2(i + 71, 11) - 0.5) * h * 0.7);
+    ctx.stroke();
+  }
+  // 闪点
+  const sp = Math.min(26, Math.max(5, Math.round((w + h) / 70)));
+  for (let i = 0; i < sp; i++) {
+    const px = x + hash2(i * 5 + 2, 21) * w;
+    const py = y + hash2(i * 5 + 3, 31) * h;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.arc(px, py, 1.2 + hash2(i, 41) * 1.3, 0, TAU);
+    ctx.fill();
+  }
+  // 底部淡蓝阴影
+  const g = ctx.createLinearGradient(0, y + h * 0.55, 0, y + h);
+  g.addColorStop(0, 'rgba(60, 130, 190, 0)');
+  g.addColorStop(1, 'rgba(40, 100, 160, 0.34)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
+}
+
+// 黄金：金锭分格 + 斜向耀眼高光 + 星芒闪点
+function textureGold(ctx, x, y, w, h) {
+  const bh = 38;
+  const bw = 58;
+  const rows = Math.min(Math.ceil(h / bh) + 1, 34);
+  const cols = Math.min(Math.ceil(w / bw) + 1, 46);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * bh;
+    if (yy > y + h) break;
+    for (let c = 0; c < cols; c++) {
+      const bx = x + c * bw + (r % 2 ? bw / 2 : 0);
+      if (bx > x + w) break;
+      // 金锭内框
+      ctx.strokeStyle = 'rgba(120, 76, 8, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(bx + 1.5, yy + 1.5, bw - 3, bh - 3);
+      ctx.fillStyle = 'rgba(255, 250, 214, 0.3)';
+      ctx.fillRect(bx + 4, yy + 4, bw - 8, 2.2);
+      ctx.fillStyle = 'rgba(120, 76, 8, 0.28)';
+      ctx.fillRect(bx + 4, yy + bh - 6, bw - 8, 2.2);
+    }
+  }
+  // 斜向高光带
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    const bx = x - h * 0.5 + (w + h) * (0.2 + i * 0.3);
+    ctx.fillStyle = 'rgba(255, 246, 190, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(bx, y + h);
+    ctx.lineTo(bx + h * 0.9, y);
+    ctx.lineTo(bx + h * 0.9 + 18, y);
+    ctx.lineTo(bx + 18, y + h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // 星芒闪点
+  const n = Math.min(18, Math.max(4, Math.round((w + h) / 90)));
+  for (let i = 0; i < n; i++) {
+    const px = x + hash2(i * 3 + 8, 51) * w;
+    const py = y + hash2(i * 3 + 9, 61) * h;
+    const r = 3 + hash2(i, 71) * 4;
+    ctx.strokeStyle = 'rgba(255, 255, 240, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(px - r, py);
+    ctx.lineTo(px + r, py);
+    ctx.moveTo(px, py - r);
+    ctx.lineTo(px, py + r);
+    ctx.stroke();
+  }
+}
+
+// 黑曜石：深色玻璃质晶体，锐利多面切角与冷色高光
+function textureObsidian(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.21) + Math.round(y * 0.17) * 9;
+  const n = Math.max(6, Math.min(30, Math.round((w + h) / 80)));
+  for (let i = 0; i < n; i++) {
+    const cx = x + hash2(i * 3 + 1, seed) * w;
+    const cy = y + hash2(i * 3 + 2, seed + 7) * h;
+    const r = 16 + hash2(i * 3 + 3, seed + 13) * Math.min(56, Math.max(18, Math.min(w, h) * 0.5));
+    const sides = 3 + Math.floor(hash2(i * 5, seed + 5) * 2);
+    const rot = hash2(i * 7, seed + 3) * TAU;
+    const pts = [];
+    for (let k = 0; k < sides; k++) {
+      const a = rot + (k / sides) * TAU + (hash2(i * 11 + k, seed) - 0.5) * 0.55;
+      const rr = r * (0.55 + hash2(i * 13 + k, seed + 2) * 0.6);
+      pts.push([cx + Math.cos(a) * rr * 1.25, cy + Math.sin(a) * rr * 0.85]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+    ctx.closePath();
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(186, 156, 255, 0.16)' : i % 3 === 1 ? 'rgba(90, 60, 150, 0.22)' : 'rgba(6, 3, 16, 0.34)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(214, 190, 255, 0.24)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // 切面高光：从顶点到中心的一条亮线
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(cx, cy);
+    ctx.stroke();
+  }
+  // 竖向玻璃反光
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, 'rgba(210, 190, 255, 0.18)');
+  g.addColorStop(0.3, 'rgba(210, 190, 255, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, Math.min(h, 60));
+}
+
+// 熔岩：黑岩壳 + 发光裂纹与炽热斑
+function textureLava(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.19) + Math.round(y * 0.23) * 11;
+  const n = Math.min(14, Math.max(4, Math.round((w + h) / 110)));
+  for (let i = 0; i < n; i++) {
+    let px = x + hash2(i * 5 + 1, seed) * w;
+    let py = y + hash2(i * 5 + 2, seed + 3) * h;
+    const a0 = hash2(i * 5 + 3, seed + 5) * TAU;
+    const segs = 4;
+    const stepLen = Math.min(90, Math.max(26, Math.min(w, h) * 0.3));
+    // 外层红光 → 中层橙光 → 亮黄芯
+    for (const [col, lw] of [['rgba(255, 84, 20, 0.2)', 14], ['rgba(255, 118, 30, 0.55)', 6], ['rgba(255, 214, 122, 0.95)', 2]]) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      let cx = px;
+      let cy = py;
+      let ang = a0;
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < segs; s++) {
+        ang += (hash2(i * 17 + s, seed + 9) - 0.5) * 1.5;
+        const len = stepLen * (0.5 + hash2(i * 19 + s, seed + 13) * 0.6);
+        cx = clampN(cx + Math.cos(ang) * len, x, x + w);
+        cy = clampN(cy + Math.sin(ang) * len, y, y + h);
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+  }
+  // 炽热斑块
+  const blobs = Math.min(12, Math.max(3, Math.round((w + h) / 140)));
+  for (let i = 0; i < blobs; i++) {
+    const cx = x + hash2(i * 7 + 4, seed + 21) * w;
+    const cy = y + hash2(i * 7 + 5, seed + 27) * h;
+    const r = 6 + hash2(i, seed + 31) * 12;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 2.2);
+    g.addColorStop(0, 'rgba(255, 214, 122, 0.62)');
+    g.addColorStop(0.45, 'rgba(255, 110, 30, 0.34)');
+    g.addColorStop(1, 'rgba(255, 80, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 2.2, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function clampN(v, a, b) {
+  return v < a ? a : v > b ? b : v;
+}
+
+// 霓虹块：暗紫底板上镶嵌粉 / 青霓虹灯带与小灯点
+function textureNeon(ctx, x, y, w, h) {
+  const bh = 34;
+  const rows = Math.min(Math.ceil(h / bh) + 1, 40);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * bh + 16;
+    if (yy > y + h) break;
+    const pink = r % 2 === 0;
+    const core = pink ? '#ff8af0' : '#7ff3ea';
+    for (const [col, lw] of [
+      [pink ? 'rgba(255, 110, 230, 0.16)' : 'rgba(94, 234, 212, 0.16)', 12],
+      [pink ? 'rgba(255, 110, 230, 0.4)' : 'rgba(94, 234, 212, 0.4)', 5],
+      [core, 1.8],
+    ]) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      // 断续灯带：每 120px 断开 18px
+      let on = true;
+      let runStart = x + 8;
+      for (let xx = x + 8; xx <= x + w - 8; xx += 6) {
+        const phase = (xx - x + r * 53) % 120;
+        const nowOn = phase < 100;
+        if (nowOn !== on) {
+          if (on) {
+            ctx.moveTo(runStart, yy);
+            ctx.lineTo(xx - 1, yy);
+          } else {
+            runStart = xx;
+          }
+          on = nowOn;
+        }
+      }
+      if (on) {
+        ctx.moveTo(runStart, yy);
+        ctx.lineTo(x + w - 8, yy);
+      }
+      ctx.stroke();
+    }
+    // 灯带间的小方块灯
+    for (let xx = x + 24 + (r % 2 ? 26 : 0); xx < x + w - 6; xx += 58) {
+      ctx.fillStyle = pink ? 'rgba(127, 243, 234, 0.55)' : 'rgba(255, 138, 240, 0.55)';
+      ctx.fillRect(xx, yy - 12, 4, 4);
+    }
+  }
+}
 function textureMetal(ctx, x, y, w, h) {
   // 斜向拉丝高光
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';

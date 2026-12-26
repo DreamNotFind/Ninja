@@ -1,9 +1,16 @@
 // 对局逻辑：玩家/人机的生命周期、开火、弹药与换弹、子弹飞行与命中、伤害、呼吸回血、死亡与重生
 // 纯逻辑无 DOM 依赖，之后上服务端时可整体复用（把 localCtl 换成网络输入包）
+import { clamp } from '../core/math.js';
 import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone } from './player.js';
 import { WEAPONS } from './weapons.js';
 import { raycastSolids, raycastPlayers } from './combat.js';
 import { createBotState, updateBot } from './bot.js';
+import {
+  initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, switchSlot, swapSlot,
+} from './loadout.js';
+
+// 主 / 副武器切换与阵亡选枪（实现见 loadout.js），main.js 从这里引用
+export { selectWeapon, switchSlot, swapSlot };
 
 // 角色配色：本地玩家（米白 + 红）与人机（淡紫 + 琥珀）区分
 const PALETTES = {
@@ -84,7 +91,7 @@ function spawnEntity(match, o) {
     alive: true,
     respawn: 0,
     weapon: 0,
-    ammo: WEAPONS[0].mag,
+    ammo: 0,
     reloadT: 0, // 换弹剩余时间
     nextFire: 0,
     fireBuffer: 0, // 单发武器的预输入缓冲（切枪/冷却期间的点击不会丢）
@@ -98,6 +105,7 @@ function spawnEntity(match, o) {
     kills: 0,
     deaths: 0,
   });
+  initLoadout(p, o.primaryId, o.secondaryId);
   match.players.push(p);
   return p;
 }
@@ -112,8 +120,10 @@ export function updateMatch(match, dt, localCtl) {
   const hero = match.local;
   const world = match.world;
 
-  // ---- 本地玩家：存活时锁定武器；阵亡倒计时里通过 selectWeapon() 换枪（UI 点击调用） ----
+  // ---- 本地玩家：存活时可切主/副武器（1 / 2 / Q），阵亡倒计时里通过 selectWeapon() 换枪（UI 点击调用） ----
   if (hero.alive) {
+    if (localCtl.slot === 'swap') swapSlot(match, hero);
+    else if (localCtl.slot === 'primary' || localCtl.slot === 'secondary') switchSlot(match, hero, localCtl.slot);
     if (localCtl.reloadPressed) startReload(match, hero);
     updatePlayer(
       hero,
@@ -213,22 +223,6 @@ export function updateMatch(match, dt, localCtl) {
 
 // ---------- 武器 / 弹药 ----------
 
-// 阵亡倒计时里换枪（由选枪面板点击调用；存活时无效）：立即给新枪装满弹夹，重生时按新武器出枪
-export function selectWeapon(match, p, index) {
-  if (!p || p.alive) return false;
-  if (!Number.isInteger(index) || index < 0 || index >= WEAPONS.length) return false;
-  if (index === p.weapon) return false;
-  p.weapon = index;
-  p.ammo = WEAPONS[index].mag;
-  p.reloadT = 0;
-  p.nextFire = 0;
-  p.fireBuffer = 0;
-  p.muzzleFlash = 0;
-  p.recoil = 0;
-  match.events.push({ type: 'weaponSelect', id: p.id, weapon: WEAPONS[index].id });
-  return true;
-}
-
 function startReload(match, p) {
   const w = WEAPONS[p.weapon];
   if (p.reloadT > 0 || p.ammo >= w.mag) return;
@@ -270,7 +264,14 @@ function tryFire(match, p) {
       crit: w.headshot || 1, // 命中头部时的伤害倍率
       owner: p.id,
       life: w.range,
+      maxLife: w.range,
       color: w.color,
+      kind: w.kind || 'bullet',
+      pierce: w.pierce || 0,
+      hit: null, // 穿透弹已命中的玩家 id
+      explode: w.explode || null,
+      heal: w.heal || 0,
+      slow: w.slow || null,
     });
   }
 
@@ -288,13 +289,14 @@ function tryFire(match, p) {
 
 function updateBullets(match, dt) {
   const bullets = match.bullets;
+  const solids = match.world.solids;
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
     const x1 = b.x + b.vx * dt;
     const y1 = b.y + b.vy * dt;
 
-    const sHit = raycastSolids(b.x, b.y, x1, y1, match.world.solids);
-    const pHit = raycastPlayers(b.x, b.y, x1, y1, match.players, b.owner);
+    const sHit = raycastSolids(b.x, b.y, x1, y1, solids);
+    const pHit = raycastPlayers(b.x, b.y, x1, y1, match.players, b.owner, b.hit);
     const ts = sHit ? sHit.t : Infinity;
     const tp = pHit ? pHit.t : Infinity;
 
@@ -306,22 +308,149 @@ function updateBullets(match, dt) {
       const hz = headZone(victim);
       const headshot = hy >= hz.top - 0.01 && hy <= hz.bottom;
       const dmg = b.damage * (headshot ? b.crit || 1 : 1);
+
+      // 吸血：命中时给发射者回血
+      if (b.heal) healPlayer(match, b.owner, b.heal);
+      // 减速：命中使目标移动变慢
+      if (b.slow && victim.alive) applySlow(victim, b.slow.amount, b.slow.time);
       damagePlayer(match, victim, dmg, b.owner, b.vx, b.vy, { headshot, x: hx, y: hy });
+
+      if (b.explode) {
+        // 火箭弹：命中即爆炸（直击伤害 + 爆风范围伤害）
+        explode(match, hx, hy, b.explode, b.owner, b.color);
+        bullets.splice(i, 1);
+        continue;
+      }
+      if ((b.pierce || 0) > 0) {
+        // 穿透弹：记录已命中目标并从命中点继续飞行（下一帧不会再次命中同一人）
+        b.pierce--;
+        if (!b.hit) b.hit = [];
+        b.hit.push(victim.id);
+        const sp = Math.hypot(b.vx, b.vy);
+        b.life -= sp * dt * clamp(tp, 0, 1);
+        b.x = hx;
+        b.y = hy;
+        if (b.life <= 0) bullets.splice(i, 1);
+        continue;
+      }
       bullets.splice(i, 1);
       continue;
     }
     if (ts <= 1) {
       // 打在墙面/板子上
-      spawnSparks(match, sHit.x, sHit.y, b.color, 4, Math.atan2(-b.vy, -b.vx), 160, 0.9);
+      if (b.explode) {
+        explode(match, sHit.x, sHit.y, b.explode, b.owner, b.color);
+      } else {
+        spawnSparks(match, sHit.x, sHit.y, b.color, 4, Math.atan2(-b.vy, -b.vx), 160, 0.9);
+      }
       bullets.splice(i, 1);
       continue;
     }
 
     b.x = x1;
     b.y = y1;
+    if (b.kind === 'rocket' && Math.random() < dt * 80) spawnRocketTrail(match, b);
     b.life -= Math.hypot(b.vx, b.vy) * dt;
-    if (b.life <= 0) bullets.splice(i, 1);
+    if (b.life <= 0) {
+      if (b.explode) explode(match, b.x, b.y, b.explode, b.owner, b.color);
+      bullets.splice(i, 1);
+    }
   }
+}
+
+// ---------- 特殊弹药：爆炸 / 吸血 / 减速 ----------
+
+// 火箭弹尾迹（烟 + 火星）
+function spawnRocketTrail(match, b) {
+  const ps = match.particles;
+  if (ps.length > 560) return;
+  const sp = Math.hypot(b.vx, b.vy) || 1;
+  const ux = b.vx / sp;
+  const uy = b.vy / sp;
+  const life = 0.2 + Math.random() * 0.22;
+  ps.push({
+    x: b.x - ux * 11 + (Math.random() - 0.5) * 4,
+    y: b.y - uy * 11 + (Math.random() - 0.5) * 4,
+    vx: -ux * (30 + Math.random() * 50) + (Math.random() - 0.5) * 36,
+    vy: -uy * 30 - 22 + (Math.random() - 0.5) * 26,
+    gravity: -30,
+    drag: 2.2,
+    life,
+    maxLife: life,
+    size: 2 + Math.random() * 2.8,
+    color: Math.random() < 0.45 ? '#ffb066' : '#9aa3b8',
+  });
+}
+
+// 爆炸：范围伤害（距爆心越近越高、被实体墙挡住则无伤）+ 冲击波击退（发射者自己可借爆风火箭跳，自伤打折）
+function explode(match, x, y, ex, ownerId, color = '#ff7a45') {
+  const radius = ex.radius;
+  addEffect(match, { type: 'flash', x, y, r: radius * 0.95, color, life: 0.24, maxLife: 0.24 });
+  addEffect(match, { type: 'ring', x, y, color: '#fff1c4', r0: 10, r1: radius * 1.05, life: 0.34, width: 4 });
+  addEffect(match, { type: 'ring', x, y, color, r0: 6, r1: radius * 0.8, life: 0.26, width: 3 });
+  spawnSparks(match, x, y, '#ffd27a', 24, 0, 440, Math.PI, 520);
+  spawnSparks(match, x, y, color, 14, 0, 330, Math.PI, 420);
+  spawnSparks(match, x, y, '#4a5066', 10, -Math.PI / 2, 150, 1.1, 280);
+
+  const solids = match.world.solids;
+  const hits = [];
+  for (const p of match.players) {
+    if (!p.alive) continue;
+    const cx = p.x;
+    const cy = p.y - p.height * 0.5;
+    const d = Math.hypot(cx - x, cy - y);
+    const reach = radius + p.width * 0.5;
+    if (d >= reach) continue;
+    const isOwner = p.id === ownerId;
+    // 爆风会被实体墙挡住（发射者自身不受遮挡限制，贴墙也能炸自己）
+    if (!isOwner && raycastSolids(x, y, cx, cy, solids)) continue;
+    const k = clamp(1 - d / reach, 0, 1);
+    let dmg = ex.min + (ex.damage - ex.min) * k;
+    if (isOwner) dmg *= ex.selfMult ?? 0.35;
+    if (dmg < 1) continue;
+    const len = d || 1;
+    const dx = (cx - x) / len;
+    const dy = (cy - y) / len;
+    const kv = ex.knock * (0.45 + 0.55 * k);
+    if (isOwner) {
+      // 火箭跳：向上抛得更明显
+      p.vx += dx * kv * 0.9;
+      p.vy = Math.min(p.vy, 0) - Math.min(860, kv * 1.5);
+    } else {
+      p.vx += dx * kv * 1.1;
+      p.vy = Math.min(p.vy, 0) + dy * kv * 0.5 - kv * 0.5;
+    }
+    p.onGround = false;
+    p.standingOn = null;
+    hits.push({ p, dmg: Math.round(dmg * 10) / 10, dx, dy });
+  }
+  for (const h of hits) {
+    if (!h.p.alive) continue;
+    damagePlayer(match, h.p, h.dmg, ownerId, h.dx * 260, h.dy * 260, {
+      x: h.p.x,
+      y: h.p.y - h.p.height * 0.5,
+      explosive: true,
+    });
+  }
+  match.events.push({ type: 'explosion', x, y, radius, owner: ownerId });
+}
+
+// 吸血：给发射者回复生命（不超过上限）
+function healPlayer(match, ownerId, amount) {
+  const owner = match.players.find((q) => q.id === ownerId);
+  if (!owner || !owner.alive || amount <= 0) return;
+  if (owner.hp >= owner.maxHp) return;
+  owner.hp = Math.min(owner.maxHp, owner.hp + amount);
+  spawnSparks(match, owner.x + (Math.random() * 2 - 1) * 9, owner.y - owner.height * 0.6, '#7dffa8', 3, -Math.PI / 2, 95, 0.8, 120);
+  match.events.push({ type: 'heal', id: owner.id, amount, by: ownerId });
+}
+
+// 减速：取更强的减速比例并刷新持续时间
+function applySlow(victim, amount, time) {
+  if (!(amount > 0) || !(time > 0)) return;
+  const curAmt = victim.slowT > 0 ? victim.slowAmt || 0 : 0;
+  victim.slowAmt = Math.max(curAmt, amount);
+  victim.slowT = Math.max(victim.slowT || 0, time);
 }
 
 // ---------- 伤害 / 死亡 / 重生 ----------
@@ -482,9 +611,9 @@ function respawnPlayer(match, p) {
   p.respawn = 0;
   p.regenning = false;
   p.hpRegenDelay = 0;
-  // 人机重生时随机换一把枪；本地玩家保留阵亡期间选好的枪
-  if (p.isBot) p.weapon = Math.floor(Math.random() * WEAPONS.length);
-  p.ammo = WEAPONS[p.weapon].mag;
+  // 人机重生时随机换一把主武器 + 一把副武器；本地玩家保留阵亡期间选好的主/副武器（当前槽位也保留）
+  if (p.isBot) randomizeBotLoadout(p);
+  refillSlots(p);
   p.reloadT = 0;
   p.nextFire = 0.25;
   p.fireBuffer = 0;
@@ -499,6 +628,7 @@ function respawnPlayer(match, p) {
     p.ai.stuckT = 0;
     p.ai.flyT = 0;
     p.ai.burstT = 0;
+    p.ai.swapCd = 0;
     p.ai.assault = false;
     p.ai.plan = null;
   }

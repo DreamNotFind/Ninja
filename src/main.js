@@ -3,7 +3,7 @@ import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
-import { createMatch, updateMatch, selectWeapon, HIT_FLASH_TIME } from './game/match.js';
+import { createMatch, updateMatch, selectWeapon, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
 import { WEAPONS } from './game/weapons.js';
 import { PHYS } from './game/player.js';
 import { normalizeMapDef } from './game/mapdef.js';
@@ -95,7 +95,7 @@ const menu = createMenu({
     saveSettings();
   },
   palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
-  getEquipped: () => (local ? local.weapon : 0),
+  getEquipped: () => (local && local.slots ? [local.slots.primary.weapon, local.slots.secondary.weapon] : []),
   onHome: () => goHome(),
 });
 
@@ -130,6 +130,26 @@ const ui = {
   deaths: document.getElementById('deaths'),
   flash: document.getElementById('damage-flash'),
 };
+
+// HUD 左下角主 / 副武器槽位（点击可直接切换，触摸屏也能用）
+const slotEls = {};
+for (const btn of document.querySelectorAll('#weapon-slots .ws')) {
+  const art = btn.querySelector('.ws-art');
+  slotEls[btn.dataset.slot] = {
+    btn,
+    art,
+    artCtx: art ? art.getContext('2d') : null,
+    name: btn.querySelector('.ws-name'),
+    ammo: btn.querySelector('.ws-ammo'),
+    shownWeapon: -1,
+  };
+}
+for (const [slot, s] of Object.entries(slotEls)) {
+  s.btn.addEventListener('click', () => {
+    if (mode === 'play' && match && local && local.alive) switchSlot(match, local, slot);
+    s.btn.blur();
+  });
+}
 const home = {
   el: document.getElementById('home'),
   play: document.getElementById('home-play'),
@@ -147,6 +167,40 @@ function drawWeaponPreview() {
   if (previewWeapon === local.weapon) return;
   previewWeapon = local.weapon;
   drawGunIcon(gunCtx, WEAPONS[local.weapon].id, local.palette, ui.gunPreview.width, ui.gunPreview.height);
+}
+
+// 主 / 副武器槽位：贴图（按武器缓存重绘）、名称、余弹与当前激活高亮
+function paintSlotArt(s, sw) {
+  if (!s.artCtx || !s.art) return;
+  drawGunIcon(s.artCtx, sw.id, { ...(local.palette || {}), gunAccent: sw.color }, s.art.width, s.art.height);
+}
+
+function syncSlots() {
+  if (!local || !local.slots) return;
+  for (const slot of ['primary', 'secondary']) {
+    const s = slotEls[slot];
+    if (!s) continue;
+    const sl = local.slots[slot];
+    if (!sl) continue;
+    const active = local.slot === slot;
+    const wi = active ? local.weapon : sl.weapon;
+    const sw = WEAPONS[wi] || WEAPONS[0];
+    const ammo = active ? local.ammo : sl.ammo;
+    if (s.btn.classList.contains('active') !== active) {
+      s.btn.classList.toggle('active', active);
+      s.btn.setAttribute('aria-pressed', String(active));
+    }
+    const nm = sw.short || sw.name;
+    if (s.name.textContent !== nm) s.name.textContent = nm;
+    const at = `${ammo}/${sw.mag}`;
+    if (s.ammo.textContent !== at) s.ammo.textContent = at;
+    const empty = ammo <= 0;
+    if (s.btn.classList.contains('empty') !== empty) s.btn.classList.toggle('empty', empty);
+    if (s.shownWeapon !== wi) {
+      s.shownWeapon = wi;
+      paintSlotArt(s, sw);
+    }
+  }
 }
 
 function syncHud() {
@@ -170,6 +224,7 @@ function syncHud() {
   ui.ammoCur.textContent = String(local.ammo);
   ui.ammoMax.textContent = String(w.mag);
   ui.ammoCur.classList.toggle('low', local.ammo <= Math.max(1, Math.floor(w.mag * 0.25)));
+  syncSlots();
 
   let tip = '';
   let reloading = false;
@@ -267,6 +322,10 @@ function createSession(def) {
   match.autoReload = settings.autoReload;
   wasAlive = local.alive;
   previewWeapon = -1;
+  for (const s of Object.values(slotEls)) {
+    s.shownWeapon = -1;
+    s.btn.classList.remove('active', 'empty');
+  }
   shownKills = -1;
   shownDeaths = -1;
   simTime = 0;
@@ -322,10 +381,16 @@ window.__game = {
   toast,
   settings,
   applySettings,
+  weapons: WEAPONS,
   startGame,
   goHome,
   openEditor,
   get mapOpen() { return mapOpen; },
+  loadout: {
+    switchSlot: (slot) => (match && local ? switchSlot(match, local, slot) : false),
+    swap: () => (match && local ? swapSlot(match, local) : false),
+    select: (i) => (match && local ? selectWeapon(match, local, i) : false),
+  },
 };
 
 startLoop({
@@ -338,6 +403,9 @@ startLoop({
       input.consumeAction('reload');
       input.consumeAction('map');
       input.consumeAction('menu');
+      input.consumeAction('primary');
+      input.consumeAction('secondary');
+      input.consumeAction('swap');
       return;
     }
     if (mode === 'home') {
@@ -346,6 +414,9 @@ startLoop({
       input.consumeClick();
       input.consumeAction('reload');
       input.consumeAction('map');
+      input.consumeAction('primary');
+      input.consumeAction('secondary');
+      input.consumeAction('swap');
       return;
     }
 
@@ -358,6 +429,9 @@ startLoop({
       input.consumeClick();
       input.consumeAction('reload');
       input.consumeAction('map');
+      input.consumeAction('primary');
+      input.consumeAction('secondary');
+      input.consumeAction('swap');
       setMapOpen(false);
       return;
     }
@@ -371,6 +445,19 @@ startLoop({
     const jumpPressed = input.consumeJump();
     const clicked = input.consumeClick();
     const reloadPressed = input.consumeAction('reload');
+    // 1 切主武器 / 2 切副武器 / Q 互换（存活时由 loadout 生效；阵亡时丢弃边沿避免重生后补切）
+    const swapPressed = input.consumeAction('swap');
+    const primaryPressed = input.consumeAction('primary');
+    const secondaryPressed = input.consumeAction('secondary');
+    const slotCmd = !local.alive
+      ? null
+      : swapPressed
+        ? 'swap'
+        : primaryPressed
+          ? 'primary'
+          : secondaryPressed
+            ? 'secondary'
+            : null;
 
     // 鼠标屏幕坐标 -> 世界坐标（用于瞄准）
     const mouseWorld = camera.screenToWorld(input.mouseX, input.mouseY, view);
@@ -387,6 +474,7 @@ startLoop({
       aim: mouseWorld,
       trigger: input.mouseDown,
       triggerPressed: clicked,
+      slot: slotCmd,
     });
 
     // 命中/击杀/受击的镜头震动（事件由对局逻辑产生）

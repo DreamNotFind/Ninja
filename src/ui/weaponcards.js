@@ -1,5 +1,6 @@
 // 武器卡片共用：枪械贴图 canvas 与数据文案（阵亡选枪面板、ESC 武器库共用）
 import { drawGunIcon } from '../render/gun.js';
+import { weaponDps } from '../game/weapons.js';
 
 const DPR = 2; // 贴图按 2x 绘制，缩到 CSS 尺寸后依然清晰
 
@@ -14,22 +15,34 @@ export function createGunArt(id, palette, accent, cssW, cssH) {
   return cv;
 }
 
-// 武器类型短标签
+// 武器类型短标签：槽位 + 武器种类
 export function weaponKind(w) {
-  if (w.auto) return w.pellets > 1 ? '全自动 · 霰弹' : '全自动';
-  return w.pellets > 1 ? '泵动 · 霰弹' : '半自动';
+  const slot = w.slot === 'secondary' ? '副武器' : '主武器';
+  return `${slot} · ${w.typeLabel || (w.auto ? '全自动' : '半自动')}`;
 }
 
-// 武器库用的详细数据行（label 名称 / value 显示值 / hint 鼠标悬停说明）
+// 阵亡选枪卡片上的两行小字
+export function cardMeta(w) {
+  if (w.explode) return `直击 ${w.damage} · 爆风 ${w.explode.damage}`;
+  const dmg = w.pellets > 1 ? `${w.damage}×${w.pellets}` : `${w.damage}`;
+  return `伤害 ${dmg} · 弹夹 ${w.mag}`;
+}
+
+// 武器库用的详细数据行（label 名称 / value 显示值 / hint 鼠标悬停说明 / hot 高亮）
 export function weaponStatRows(w) {
-  const dps = (w.damage * w.pellets) / w.interval;
+  const { direct, burst, sustain } = weaponDps(w);
   const rpm = 60 / w.interval;
   const spreadDeg = (w.spread * 180) / Math.PI;
-  return [
+  const rows = [
     {
       label: '伤害',
-      value: w.pellets > 1 ? `${w.damage} × ${w.pellets}` : String(w.damage),
-      hint: w.pellets > 1 ? `单颗弹丸 ${w.damage}，8 颗全中 ${w.damage * w.pellets}` : '每次命中扣除的生命',
+      value: w.explode ? `直击 ${w.damage}` : w.pellets > 1 ? `${w.damage} × ${w.pellets}` : String(w.damage),
+      hint:
+        w.explode
+          ? `火箭弹直接命中造成 ${w.damage}，随后爆炸还有爆风伤害`
+          : w.pellets > 1
+            ? `单颗弹丸 ${w.damage}，${w.pellets} 颗全中 ${w.damage * w.pellets}`
+            : '每次命中扣除的生命',
     },
     { label: '射速', value: `${Math.round(rpm)} 发/分`, hint: `两发间隔 ${w.interval} 秒，${w.auto ? '按住连发' : '每次点击一发'}` },
     {
@@ -38,12 +51,49 @@ export function weaponStatRows(w) {
       hint: `命中头部时伤害 ×${w.headshot || 1}（单发/单颗 ${Math.round(w.damage * (w.headshot || 1) * 100) / 100}）`,
       hot: true,
     },
-    { label: '理论 DPS', value: dps.toFixed(1), hint: '全部命中时每秒伤害' },
+    {
+      label: '理论 DPS',
+      value: (w.explode ? burst : direct).toFixed(1),
+      hint: w.explode ? '直击 + 爆心爆风全中的每秒伤害（未计换弹）' : '全部命中时每秒伤害（未计换弹）',
+    },
+  ];
+
+  if (w.explode) {
+    rows.push({
+      label: '爆风',
+      value: `${w.explode.damage} / 半径 ${w.explode.radius}`,
+      hint: `爆心 ${w.explode.damage} 递减到边缘 ${w.explode.min}；会被墙挡住；自伤 ×${w.explode.selfMult}，可借爆风火箭跳`,
+      hot: true,
+    });
+  }
+  if (w.pierce) {
+    rows.push({
+      label: '穿透',
+      value: `贯穿 ${w.pierce + 1} 人`,
+      hint: `一发可连续命中 ${w.pierce + 1} 个敌人（同一目标只命中一次）`,
+      hot: true,
+    });
+  }
+  if (w.heal) {
+    rows.push({ label: '吸血', value: `+${w.heal} / 命中`, hint: '命中敌人时给自己回复生命（不超过生命上限）', hot: true });
+  }
+  if (w.slow) {
+    rows.push({
+      label: '减速',
+      value: `-${Math.round(w.slow.amount * 100)}% · ${w.slow.time}s`,
+      hint: '命中使敌人移动速度降低，持续数秒',
+      hot: true,
+    });
+  }
+
+  rows.push(
     { label: '弹夹', value: `${w.mag} 发`, hint: '一个弹夹的子弹数' },
-    { label: '换弹', value: `${w.reload.toFixed(2)} s`, hint: '换弹期间不能开火' },
+    { label: '换弹', value: `${w.reload.toFixed(2)} s`, hint: '换弹期间不能开火；切枪会打断换弹' },
+    { label: '持续 DPS', value: sustain.toFixed(1), hint: '打空一个弹夹 + 一次换弹的周期内平均每秒伤害' },
     { label: '弹速', value: `${w.speed}`, hint: '子弹飞行速度（px/s），越快越难躲' },
     { label: '射程', value: `${w.range}`, hint: '子弹最远飞行距离（px）' },
     { label: '散布', value: `${spreadDeg.toFixed(1)}°`, hint: '瞄准方向的随机偏移角度，越小越准' },
     { label: '击退', value: String(w.knock), hint: '命中时的击退与枪身后坐强度' },
-  ];
+  );
+  return rows;
 }
