@@ -13,7 +13,7 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function drawMapOverlay(ctx, view, world, match, local, camera, time) {
+export function drawMapOverlay(ctx, view, world, match, local, camera, time, mapKey = 'M') {
   const W = view.cssW;
   const H = view.cssH;
 
@@ -25,7 +25,7 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time) {
   // 地图面板布局
   const padX = Math.max(40, W * 0.06);
   const padTop = 78;
-  const padBottom = 122; // 给底部状态栏/按键提示留出空间
+  const padBottom = 54; // 地图打开时 HUD 会隐藏，只留一圈边距
   const scale = Math.min((W - padX * 2) / world.w, (H - padTop - padBottom) / world.h);
   const mw = world.w * scale;
   const mh = world.h * scale;
@@ -173,7 +173,7 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time) {
   ctx.fillStyle = 'rgba(190, 204, 255, 0.6)';
   ctx.font = `500 12px ${FONT}`;
   ctx.textAlign = 'left';
-  ctx.fillText('按 M 关闭', W / 2 + 16, oy - 29);
+  ctx.fillText(`按 ${mapKey} 关闭`, W / 2 + 16, oy - 29);
 
   // 图例（右上角空白处）
   const legend = [

@@ -1,7 +1,10 @@
 // 程序化火柴人忍者：没有贴图/骨骼资源，全部由当前状态实时算出关节位置再画出来
-// 本地坐标以脚底为原点（脚底 y=0，向上为负）；整体再乘 NINJA_SCALE 缩放到世界尺寸
+// 本地坐标以脚底为原点（脚底 y=0，向上为负；+x 为角色前方，绘制时按 facing 镜像）
+// 姿态：站立/奔跑/下蹲/趴下（含喷气俯冲）、翻滚（绕身体中心前翻）、喷气背包火焰
 import { TAU, clamp, lerp, lerp2 } from '../core/math.js';
-import { NINJA_SCALE } from '../game/player.js';
+import { NINJA_SCALE, PHYS } from '../game/player.js';
+import { WEAPONS } from '../game/weapons.js';
+import { drawGun } from './gun.js';
 
 const DEFAULT_PALETTE = {
   front: '#f7f2e6', // 受光侧身体
@@ -52,12 +55,13 @@ function solve2(root, target, l1, l2, poleX, poleY) {
 }
 
 function rr(ctx, x, y, w, h, r) {
+  const k = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.moveTo(x + k, y);
+  ctx.arcTo(x + w, y, x + w, y + h, k);
+  ctx.arcTo(x + w, y + h, x, y + h, k);
+  ctx.arcTo(x, y + h, x, y, k);
+  ctx.arcTo(x, y, x + w, y, k);
   ctx.closePath();
 }
 
@@ -70,6 +74,86 @@ function stroke(ctx, pts, width, color) {
   ctx.stroke();
 }
 
+// 水滴形火焰：底在 (x,y)，朝 (dx,dy) 方向，长 len、半宽 half
+function flame(ctx, x, y, dx, dy, len, half, color) {
+  const px = -dy;
+  const py = dx;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x + px * half, y + py * half);
+  ctx.quadraticCurveTo(x + dx * len * 0.55 + px * half * 0.7, y + dy * len * 0.55 + py * half * 0.7, x + dx * len, y + dy * len);
+  ctx.quadraticCurveTo(x + dx * len * 0.55 - px * half * 0.7, y + dy * len * 0.55 - py * half * 0.7, x - px * half, y - py * half);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// 喷气背包 + 尾焰。tdir 为躯干方向（髋 -> 肩，单位向量）；facing 用于把世界推力换算到本地左右
+function drawJetpack(ctx, p, pal, shoulder, hip, tdir, facing, time) {
+  // 背包中心：躯干中上段靠背（-tdir 方向）
+  const bx = hip.x + (shoulder.x - hip.x) * 0.66 - tdir.x * 5.2;
+  const by = hip.y + (shoulder.y - hip.y) * 0.66 - tdir.y * 5.2;
+  // 沿躯干向下（肩 -> 髋）的本地方向
+  const vx = -tdir.x;
+  const vy = -tdir.y;
+  const theta = Math.atan2(-vx, vy);
+  const pw = p.jetPower || 0;
+
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.rotate(theta);
+  // 包体
+  ctx.fillStyle = pal.gunBody;
+  rr(ctx, -3.6, -6.5, 7.2, 12.5, 2.6);
+  ctx.fill();
+  ctx.strokeStyle = pal.gunEdge;
+  ctx.lineWidth = 1.1;
+  rr(ctx, -3.6, -6.5, 7.2, 12.5, 2.6);
+  ctx.stroke();
+  // 能量条点缀
+  ctx.fillStyle = pal.gunAccent;
+  rr(ctx, -2.1, -4.8, 4.2, 1.8, 0.9);
+  ctx.fill();
+  // 喷口
+  ctx.fillStyle = '#0b1024';
+  rr(ctx, -2.9, 5.2, 5.8, 2.8, 1.3);
+  ctx.fill();
+  // 喷口发光
+  if (pw > 0.05) {
+    ctx.fillStyle = `rgba(255, 214, 120, ${0.6 * pw})`;
+    ctx.beginPath();
+    ctx.arc(0, 6.6, 4.2 * pw + 1, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 尾焰：方向 = 推力反方向（本地坐标）
+  if (pw > 0.04) {
+    let tx = (p.jetWX || 0) * facing;
+    let ty = p.jetWY || 0;
+    const tl = Math.hypot(tx, ty);
+    if (tl < 0.01) {
+      tx = 0;
+      ty = 1;
+    } else {
+      tx /= tl;
+      ty /= tl;
+    }
+    const fx = -tx;
+    const fy = -ty;
+    const flick =
+      0.84 + 0.16 * Math.sin(time * 46 + bx * 0.7) * Math.sin(time * 17.3) + 0.06 * Math.sin(time * 73);
+    // 趴姿/横向喷气时火焰沿身后拉长，避免被拖在后面的腿挡住
+    const horiz = Math.abs(fx) > 0.7;
+    const len = (11 + 13 * pw) * flick * (horiz ? 1.8 : 1);
+    const spread = 4.0 + 1.8 * pw;
+    const ox = bx + fx * 4.5;
+    const oy = by + fy * 4.5;
+    flame(ctx, ox, oy, fx, fy, len * 1.3, spread * 1.25, 'rgba(255, 118, 56, 0.48)');
+    flame(ctx, ox, oy, fx, fy, len, spread, 'rgba(255, 198, 98, 0.86)');
+    flame(ctx, ox, oy, fx, fy, len * 0.55, spread * 0.55, 'rgba(255, 250, 228, 0.95)');
+  }
+}
+
 /**
  * 画一个火柴人忍者。
  * 约定：p.x, p.y 是脚底中心；p.palette 可选（用于区分玩家/人机配色）；
@@ -78,10 +162,12 @@ function stroke(ctx, pts, width, color) {
 export function drawNinja(ctx, p, time) {
   const pal = p.palette || DEFAULT_PALETTE;
   const facing = p.facing >= 0 ? 1 : -1;
-  const crouch = p.crouchT;
-  const air = p.airBlend;
+  const pr = p.proneT || 0;
+  const c = p.crouchT || 0;
+  const air = p.airBlend || 0;
   const speedN = clamp(Math.abs(p.vx) / 420, 0, 1);
   const localVx = p.vx * facing;
+  const weaponId = (WEAPONS[p.weapon] || WEAPONS[0]).id;
 
   ctx.save();
   ctx.translate(p.x, p.y);
@@ -89,19 +175,42 @@ export function drawNinja(ctx, p, time) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // ---- 1. 躯干骨架 ----
-  const breath = Math.sin(time * 2.3) * (1 - speedN * 0.7) * (1 - air);
-  const hip = { x: 0, y: lerp(-40, -27, crouch) + breath * 0.6 };
+  // 翻滚：绕身体中心前空翻一周
+  if (p.rollT > 0) {
+    const k = 1 - p.rollT / PHYS.ROLL_TIME;
+    ctx.translate(0, -28);
+    ctx.rotate(TAU * k);
+    ctx.translate(0, 28);
+  }
 
-  const lean = clamp(localVx / 420, -1, 1) * 7 * (1 - air * 0.5) + crouch * 9 + air * 2.5;
-  const torsoLen = lerp(29, 25, crouch);
+  // ---- 1. 躯干骨架：站/蹲 ↔ 趴 ----
+  const breath = Math.sin(time * 2.3) * (1 - speedN * 0.7) * (1 - air) * (1 - pr);
+  const hipS = { x: 0, y: lerp(-40, -27, c) + breath * 0.6 };
+  const lean = clamp(localVx / 420, -1, 1) * 7 * (1 - air * 0.5) + c * 9 + air * 2.5;
+  const torsoLen = lerp(29, 25, c);
   const tl = Math.hypot(lean, torsoLen);
   const tdir = { x: lean / tl, y: -torsoLen / tl };
-  const shoulder = { x: hip.x + tdir.x * torsoLen, y: hip.y + tdir.y * torsoLen + breath * 0.8 };
-  const head = { x: shoulder.x + tdir.x * 14, y: shoulder.y + tdir.y * 14 };
+  const shoulderS = { x: hipS.x + tdir.x * torsoLen, y: hipS.y + tdir.y * torsoLen + breath * 0.8 };
+  const headS = { x: shoulderS.x + tdir.x * 14, y: shoulderS.y + tdir.y * 14 };
 
-  // ---- 2. 脚的目标位置：地面姿态 ↔ 空中姿态 ----
-  const ph = p.runPhase;
+  // 趴姿（本地 +x 为前方）
+  const pbob = Math.sin(time * 2.3) * 0.5 * (1 - air * 0.3);
+  const hipP = { x: -9, y: -9.5 + pbob };
+  const shoulderP = { x: 11, y: -15.5 + pbob * 0.5 };
+  const headP = { x: 22.5, y: -17.5 + pbob * 0.5 };
+
+  const hip = lerp2(hipS, hipP, pr);
+  const shoulder = lerp2(shoulderS, shoulderP, pr);
+  const head = lerp2(headS, headP, pr);
+
+  // 躯干实际方向（髋 -> 肩）
+  const tdx = shoulder.x - hip.x;
+  const tdy = shoulder.y - hip.y;
+  const tdl = Math.hypot(tdx, tdy) || 1;
+  const tdirEff = { x: tdx / tdl, y: tdy / tdl };
+
+  // ---- 2. 脚的目标位置：地面姿态 ↔ 空中姿态 ↔ 趴姿 ----
+  const ph = p.runPhase || 0;
   const stride = 15 * speedN;
   const lift = 14 * speedN;
 
@@ -112,8 +221,8 @@ export function drawNinja(ctx, p, time) {
   const crouchA = { x: 12, y: 0 };
   const crouchB = { x: -11, y: 0 };
 
-  const gA = lerp2(lerp2(idleA, runA, speedN), crouchA, crouch);
-  const gB = lerp2(lerp2(idleB, runB, speedN), crouchB, crouch);
+  const gA = lerp2(lerp2(idleA, runA, speedN), crouchA, c);
+  const gB = lerp2(lerp2(idleB, runB, speedN), crouchB, c);
 
   // vy < 0 上升（收腿），vy > 0 下落（伸腿准备落地）
   const rise = clamp(p.vy / 650, -1, 1);
@@ -121,21 +230,38 @@ export function drawNinja(ctx, p, time) {
   const airA = { x: lerp(17, 12, upK), y: lerp(-6, -21, upK) };
   const airB = { x: lerp(-15, -10, upK), y: lerp(-3, -15, upK) };
 
-  const footA = lerp2(gA, airA, air);
-  const footB = lerp2(gB, airB, air);
+  let footA = lerp2(gA, airA, air);
+  let footB = lerp2(gB, airB, air);
+
+  // 趴姿双脚：拖在身后；空中（俯冲）再抬高一些，腿几乎伸直
+  const crawl = Math.sin(ph * 1.4) * speedN * 1.2;
+  const crawlA = { x: -34, y: -3 - crawl };
+  const crawlB = { x: -32, y: -8 + crawl };
+  const diveA = { x: -35, y: -9 };
+  const diveB = { x: -33, y: -14 };
+  const proneFootA = lerp2(crawlA, diveA, air);
+  const proneFootB = lerp2(crawlB, diveB, air);
+  footA = lerp2(footA, proneFootA, pr);
+  footB = lerp2(footB, proneFootB, pr);
 
   // ---- 3. 四肢 IK ----
   const legLen = 21;
-  const legA = solve2(hip, footA, legLen, legLen, 1, 0.25);
-  const legB = solve2({ x: hip.x - 0.8, y: hip.y }, footB, legLen, legLen, 1, 0.25);
+  const poleX = lerp(1, 0.05, pr);
+  const poleY = lerp(0.25, 1, pr);
+  const legA = solve2(hip, footA, legLen, legLen, poleX, poleY);
+  const legB = solve2({ x: hip.x - 0.8, y: hip.y }, footB, legLen, legLen, poleX, poleY);
 
-  // 瞄准方向换算到本地坐标（ctx 可能被水平镜像）
+  // 脚尖方向：站立朝前，趴下垂直向下（脚背贴地方向）
+  const toeX = lerp(6, 1.5, pr);
+  const toeY = lerp(0.8, 3.0, pr);
+
+  // 瞄准方向换算到本地坐标（ctx 已按 facing 镜像）
   const ax = Math.cos(p.aim) * facing;
   const ay = Math.sin(p.aim);
   const kick = (p.recoil || 0) * 3.2; // 开火后坐
   const grip = {
-    x: shoulder.x + ax * (21 - kick) + tdir.x * 2,
-    y: shoulder.y + ay * (21 - kick) + 3,
+    x: shoulder.x + ax * (21 - kick) + tdirEff.x * 2,
+    y: shoulder.y + ay * (21 - kick) + tdirEff.y * 2,
   };
   const handFront = { x: grip.x + ax * 7.5, y: grip.y + ay * 7.5 };
   const handBack = { x: grip.x - ax * 1.5, y: grip.y - ay * 1.5 };
@@ -149,14 +275,17 @@ export function drawNinja(ctx, p, time) {
 
   // 后腿 + 后脚
   stroke(ctx, [{ x: hip.x - 0.8, y: hip.y }, legB.j, legB.e], 6, pal.back);
-  stroke(ctx, [legB.e, { x: legB.e.x + 5.5, y: legB.e.y + 0.8 }], 5, pal.back);
+  stroke(ctx, [legB.e, { x: legB.e.x + toeX, y: legB.e.y + toeY }], 5, pal.back);
 
   // 躯干
   stroke(ctx, [hip, shoulder], 8, pal.front);
 
+  // 喷气背包与尾焰
+  drawJetpack(ctx, p, pal, shoulder, hip, tdirEff, facing, time);
+
   // 前腿 + 前脚
   stroke(ctx, [hip, legA.j, legA.e], 6.5, pal.front);
-  stroke(ctx, [legA.e, { x: legA.e.x + 6, y: legA.e.y + 0.8 }], 5.5, pal.front);
+  stroke(ctx, [legA.e, { x: legA.e.x + toeX + 0.4, y: legA.e.y + toeY }], 5.5, pal.front);
 
   // 头带飘带（画在头后面，向后飘；速度越快拉得越长、越平）
   const flow = speedN * 10 + air * 5;
@@ -198,58 +327,11 @@ export function drawNinja(ctx, p, time) {
   ctx.lineTo(head.x + 8.4, head.y - 3.2);
   ctx.stroke();
 
-  // 枪（沿瞄准方向）
+  // 枪（按当前武器切换模型，含枪口火光）
   ctx.save();
   ctx.translate(grip.x, grip.y);
   ctx.rotate(Math.atan2(ay, ax));
-
-  // 枪口火光（画在枪下层，被枪管压住根部）
-  const flashK = clamp((p.muzzleFlash || 0) / 0.055, 0, 1);
-  if (flashK > 0) {
-    const fx = 35;
-    ctx.fillStyle = `rgba(255, 214, 120, ${0.35 * flashK})`;
-    ctx.beginPath();
-    ctx.arc(fx, 0, 15 * flashK, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = `rgba(255, 236, 170, ${0.9 * flashK})`;
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const ang = (i * Math.PI) / 4;
-      const r = i % 2 === 0 ? 12 * flashK : 4 * flashK;
-      const px = fx + Math.cos(ang) * r;
-      const py = Math.sin(ang) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = `rgba(255, 255, 240, ${0.95 * flashK})`;
-    ctx.beginPath();
-    ctx.arc(fx, 0, 3.2 * flashK, 0, TAU);
-    ctx.fill();
-  }
-
-  ctx.fillStyle = pal.gunBody;
-  rr(ctx, -7, -4, 27, 8, 2.5); // 枪身
-  ctx.fill();
-  rr(ctx, 16, -2.4, 17, 4.8, 1.8); // 枪管
-  ctx.fill();
-  ctx.beginPath(); // 握把
-  ctx.moveTo(-3, 3);
-  ctx.lineTo(3.5, 3);
-  ctx.lineTo(1.5, 11.5);
-  ctx.lineTo(-4.5, 10.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = pal.gunEdge; // 顶部描边
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(-5.5, -3.6);
-  ctx.lineTo(18, -3.6);
-  ctx.stroke();
-  ctx.fillStyle = pal.gunAccent; // 点缀色
-  rr(ctx, 2, -3.6, 8, 1.6, 0.8);
-  ctx.fill();
+  drawGun(ctx, weaponId, pal, { flashK: clamp((p.muzzleFlash || 0) / 0.055, 0, 1), time });
   ctx.restore();
 
   // 前臂（压在枪身上，形成双手握持感）

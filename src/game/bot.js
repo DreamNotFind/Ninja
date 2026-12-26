@@ -1,16 +1,19 @@
-// 人机 AI：和本地玩家共用同一套 updatePlayer 物理与武器系统，只负责"产生输入"
+// 人机 AI：和本地玩家共用同一套 updatePlayer 物理与武器/弹药系统，只负责"产生输入"
+// v0.3：板子变为实体后，纵向靠喷气背包飞行；目标在高处且头顶被板子挡住时先横向绕出
 import { clamp, angleDiff } from '../core/math.js';
 import { updatePlayer, getShoulderPoint } from './player.js';
 import { raycastSolids } from './combat.js';
 import { WEAPONS } from './weapons.js';
 
+const CEIL_SCAN = 380; // 向上探测头顶挡板的高度
+
 export function createBotState() {
   return {
     strafe: 1, // 横向走位方向
     strafeT: 0,
-    jumpCd: 0, // 主动起跳冷却
-    jumpHold: 0, // 需要保持按住跳跃的时间（避免矮跳）
-    stuckT: 0, // 想走却走不动的持续时间（判断卡墙）
+    jumpHold: 0, // 起跳后保持按住跳跃（W）的时间
+    stuckT: 0, // 想走却走不动（判断卡住）
+    flyT: 0, // 卡在墙/塔前时短暂喷气越过的时间
     aimErr: 0, // 当前瞄准误差
     aimErrT: 0,
     burstT: 0, // 点射剩余时长
@@ -20,23 +23,34 @@ export function createBotState() {
   };
 }
 
-// 头顶 240px 内最近的单向平台顶面 y（没有则返回 null）
-function overheadPlatTop(world, p) {
-  let top = null;
+// 头顶最近的挡板（板子/箱子底）：向上飞会被它顶住。
+// 返回 { dir: 往哪边横向绕(+1右/-1左), dist: 需要移动的距离 }，没有挡板返回 null。
+function ceilingBlock(world, p) {
+  const top = p.y - p.height;
+  const half = p.width / 2 + 8;
+  let best = null;
   for (const s of world.solids) {
-    if (s.kind !== 'plat') continue;
-    if (p.x < s.x || p.x > s.x + s.w) continue;
-    const dy = p.y - s.y;
-    if (dy > 20 && dy < 240 && (top === null || s.y < top)) top = s.y;
+    if (s.kind === 'ground') continue;
+    if (s.y >= p.y - 4) continue; // 顶面在脚下（正踩着或更低）：不算头顶挡板
+    const bottom = s.y + s.h;
+    if (bottom > top + 2 || bottom < top - CEIL_SCAN) continue; // 要完全在头顶上方、且在探测范围内
+    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
+    if (!best || bottom < best.bottom) best = { s, bottom };
   }
-  return top;
+  if (!best) return null;
+  const s = best.s;
+  const dir = p.x <= s.x + s.w / 2 ? -1 : 1;
+  const edge = dir < 0 ? s.x : s.x + s.w;
+  return { dir, dist: Math.abs(p.x - edge) + half + 12 };
 }
 
-// 从当前位置起跳能不能接近高处的目标：目标必须在头顶平台"之上或正好站在平台上"，
-// 否则起跳只会落到平台顶上、和目标隔着平台板互相打不到（比如目标在平台正下方的地面）。
-function canJumpUp(world, bot, target) {
-  const top = overheadPlatTop(world, bot);
-  return top === null || target.y <= top + 2;
+// 站在高处的平台上、目标在下方：往最近的平台边缘走，准备掉下去
+function edgeDir(bot) {
+  const s = bot.standingOn;
+  if (!bot.onGround || !s || bot.y >= 1180) return 0;
+  const leftD = bot.x - s.x;
+  const rightD = s.x + s.w - bot.x;
+  return leftD <= rightD ? -1 : 1;
 }
 
 export function updateBot(match, bot, dt) {
@@ -52,7 +66,6 @@ export function updateBot(match, bot, dt) {
   const weapon = WEAPONS[bot.weapon];
 
   ai.strafeT -= dt;
-  ai.jumpCd -= dt;
   ai.aimErrT -= dt;
   ai.restT -= dt;
   ai.firePulse -= dt;
@@ -80,69 +93,70 @@ export function updateBot(match, bot, dt) {
   bot.aim += clamp(diff, -maxTurn, maxTurn);
   bot.facing = Math.cos(bot.aim) >= 0 ? 1 : -1;
 
-  // 走位决策
+  // ---- 走位 / 喷气决策 ----
   let move = 0;
   let jump = false;
-  let crouch = false;
+  let jet = false;
   const absDx = Math.abs(dx);
   const dirX = Math.sign(dx) || 1;
-  const overheadTop = overheadPlatTop(world, bot); // null 表示头顶没有单向平台
-  const mayJumpUp = overheadTop === null || target.y <= overheadTop + 2;
+  const targetHigher = target.y < bot.y - 70;
+  const targetLower = target.y > bot.y + 90;
+  const block = targetHigher ? ceilingBlock(world, bot) : null;
+  const canFly = bot.energy > 9;
+  const wantGo = absDx > 40;
 
-  if (hasLos) {
-    if (dist > 600) move = dirX; // 太远：靠近
-    else if (dist < 260) move = -dirX; // 太近：拉开
-    else {
-      // 中距离：左右横移
-      if (ai.strafeT <= 0) {
-        ai.strafe = Math.random() < 0.5 ? -1 : 1;
-        ai.strafeT = 0.35 + Math.random() * 0.6;
-      }
-      move = ai.strafe;
-    }
-    // 目标在高处且就在附近：起跳上平台（可能落到中间平台，再继续往上）
-    if (target.y < bot.y - 90 && absDx < 190 && mayJumpUp && ai.jumpCd <= 0.7) {
-      jump = true;
-      ai.jumpCd = 1.0;
-    }
-    // 偶尔主动蹦一下（头顶无平台时）
-    if (ai.jumpCd <= 0 && overheadTop === null && Math.random() < 0.012) {
-      jump = true;
-      ai.jumpCd = 1.4 + Math.random() * 1.5;
-    }
-  } else {
-    // 没视野
-    if (absDx > 50) {
-      move = dirX;
-      if (target.y < bot.y - 80 && absDx < 220 && mayJumpUp) jump = true;
-      if (bot.onGround && Math.random() < 0.02 && overheadTop === null) jump = true;
-    } else if (bot.onGround && bot.standingOn && bot.standingOn.kind === 'plat') {
-      // 站在目标头顶的单向平台上被挡住：蹲跳下穿，回到目标那一层
-      crouch = true;
-      jump = true;
+  if (targetHigher) {
+    if (block) {
+      // 被头顶板子挡住：先横着绕到板子边缘外，再继续飞
+      move = block.dir;
     } else {
-      // 其他被地形挡住的情况：横向走开重新找角度
-      if (ai.strafeT <= 0) {
-        ai.strafe = Math.random() < 0.5 ? -1 : 1;
-        ai.strafeT = 0.4 + Math.random() * 0.4;
+      if (dist > 620 || !hasLos) move = dirX;
+      else if (dist < 240) move = -dirX;
+      else move = strafeDir(ai);
+      if (canFly) {
+        jet = true;
+        if (bot.onGround) jump = true;
       }
-      move = ai.strafe;
+    }
+  } else if (hasLos) {
+    // 同一层且有视野：保持中距离左右横移对枪
+    if (dist > 600) move = dirX;
+    else if (dist < 240) move = -dirX;
+    else move = strafeDir(ai);
+  } else if (targetLower) {
+    // 目标在低处且没视野：朝目标走；同列时走到脚下平台边缘掉下去
+    move = wantGo ? dirX : edgeDir(bot);
+  } else {
+    // 同层但被挡：绕过去
+    move = wantGo ? dirX : strafeDir(ai);
+  }
+
+  // 卡住（想横向走却走不动）：能量够就喷气越过矮墙/塔楼，否则起跳试试
+  ai.flyT = Math.max(0, ai.flyT - dt);
+  if (move !== 0 && Math.abs(bot.vx) < 22 && bot.onGround) ai.stuckT += dt;
+  else ai.stuckT = 0;
+  if (ai.stuckT > 0.2) {
+    ai.stuckT = 0;
+    if (!jet) {
+      if (bot.energy > 12) {
+        ai.flyT = 0.9;
+      } else {
+        jump = true;
+        ai.jumpHold = 0.28;
+      }
     }
   }
-
-  // 卡在障碍物前（持续想走却走不动）：起跳尝试翻越
-  if (move !== 0 && Math.abs(bot.vx) < 25 && bot.onGround) ai.stuckT += dt;
-  else ai.stuckT = 0;
-  if (ai.stuckT > 0.15 && ai.jumpCd <= 0 && mayJumpUp) {
-    jump = true;
-    ai.jumpCd = 0.7;
-    ai.stuckT = 0;
+  if (ai.flyT > 0) {
+    if (bot.energy > 1) jet = true;
+    else ai.flyT = 0;
   }
 
+  // 喷气时自动进入翻滚（W + A/D 同时按，一次喷气一次）——只在有方向输入时触发
   // 开火：连发武器打点射（0.25~0.45s），然后歇 0.35~0.85s；单发武器按节奏点
   bot.trigger = false;
   bot.triggerPressed = false;
-  if (hasLos && dist < 1100 && ai.restT <= 0 && ai.aggroT <= 0) {
+  const canShoot = hasLos && dist < 1100 && ai.restT <= 0 && ai.aggroT <= 0 && bot.reloadT <= 0 && bot.ammo > 0;
+  if (canShoot) {
     const aimOk = Math.abs(diff) < 0.2;
     if (weapon.auto) {
       if (ai.burstT <= 0) ai.burstT = 0.25 + Math.random() * 0.2;
@@ -156,19 +170,35 @@ export function updateBot(match, bot, dt) {
       }
     } else if (aimOk && ai.firePulse <= 0) {
       bot.triggerPressed = true;
-      ai.firePulse = weapon.interval + 0.06;
+      ai.firePulse = weapon.interval + 0.08;
     }
   }
 
-  // 跳跃保持 0.3 秒，保证跳到完整高度；蹲跳下穿不保持
-  if (bot.onGround && jump && !crouch) ai.jumpHold = 0.3;
-  const jumpHeld = ai.jumpHold > 0 || (jump && !crouch);
+  // 起跳保持 0.3 秒，保证跳到完整高度
+  if (bot.onGround && jump && ai.jumpHold <= 0) ai.jumpHold = 0.3;
+  const jumpHeld = jet || ai.jumpHold > 0;
   if (ai.jumpHold > 0) ai.jumpHold -= dt;
 
   updatePlayer(
     bot,
-    { left: move < 0, right: move > 0, jumpHeld, jumpPressed: jump, crouch },
+    {
+      left: move < 0,
+      right: move > 0,
+      jumpHeld,
+      jumpPressed: jump && bot.onGround,
+      crouch: false,
+      prone: false,
+      jet,
+    },
     dt,
     world,
   );
+}
+
+function strafeDir(ai) {
+  if (ai.strafeT <= 0) {
+    ai.strafe = Math.random() < 0.5 ? -1 : 1;
+    ai.strafeT = 0.35 + Math.random() * 0.6;
+  }
+  return ai.strafe;
 }

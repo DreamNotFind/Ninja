@@ -20,6 +20,9 @@ export class Camera {
     this.worldH = worldH;
     this.x = worldW / 2;
     this.y = worldH / 2;
+    // 可在 ESC 设置面板里调整（main.js applySettings 写入）
+    this.lookFactor = CAMERA.LOOK_FACTOR;
+    this.followRate = CAMERA.FOLLOW_RATE;
   }
 
   snap(player) {
@@ -37,9 +40,9 @@ export class Camera {
 
   // 计算镜头"想去"的位置（未平滑）
   desired(player, mouseX, mouseY, view) {
-    // 鼠标相对屏幕中心的偏移换算到世界单位，再取一半作为前视量
-    let lookX = ((mouseX - view.cssW / 2) / view.scale) * CAMERA.LOOK_FACTOR;
-    let lookY = ((mouseY - view.cssH / 2) / view.scale) * CAMERA.LOOK_FACTOR;
+    // 鼠标相对屏幕中心的偏移换算到世界单位，再乘前视系数作为前视量
+    let lookX = ((mouseX - view.cssW / 2) / view.scale) * this.lookFactor;
+    let lookY = ((mouseY - view.cssH / 2) / view.scale) * this.lookFactor;
 
     // 约束：前视量不能大到让"人物"被挤出屏幕安全区
     // 人物在屏幕上的偏移 = -前视量，所以 |look| <= 半屏 - 安全边距
@@ -66,7 +69,7 @@ export class Camera {
 
   update(dt, player, mouseX, mouseY, view) {
     const d = this.desired(player, mouseX, mouseY, view);
-    const k = damp(CAMERA.FOLLOW_RATE, dt);
+    const k = damp(this.followRate, dt);
     this.x += (d.x - this.x) * k;
     this.y += (d.y - this.y) * k;
   }

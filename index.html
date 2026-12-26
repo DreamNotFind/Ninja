@@ -19,28 +19,100 @@
     <header class="title">
       <span class="dot"></span>
       <h1>NINJA <b>ARENA</b></h1>
-      <span class="tag">原型 v0.2 · 单机 + 人机</span>
+      <span class="tag">原型 v0.3 · 单机 + 人机</span>
     </header>
 
     <div class="hud-bottom">
       <section class="panel status">
-        <div class="hp-row">
+        <div class="vital hp">
           <span class="label">生命</span>
-          <div class="hp-bar"><i id="hp-fill"></i></div>
-          <span id="hp-num">100</span>
+          <div class="bar"><i id="hp-fill"></i></div>
+          <span id="regen-tag" class="regen-tag">回复中</span>
+          <span id="hp-num" class="num">100</span>
         </div>
+        <div class="vital jet">
+          <span class="label">喷气</span>
+          <div class="bar jet"><i id="energy-fill"></i></div>
+          <span id="energy-num" class="num">100</span>
+        </div>
+
+        <div class="weapon-box">
+          <canvas id="gun-preview" width="200" height="88"></canvas>
+          <div class="weapon-info">
+            <span id="weapon-name" class="weapon-name">突击步枪</span>
+            <span class="ammo"><b id="ammo-cur">30</b><i>/</i><span id="ammo-max">30</span></span>
+            <span id="reload-tip" class="reload-tip"></span>
+          </div>
+        </div>
+
         <div id="weapons" class="weapons"></div>
         <div class="score">击杀 <b id="kills">0</b> · 阵亡 <b id="deaths">0</b></div>
       </section>
+    </div>
+  </div>
 
-      <footer class="keys">
-        <span><kbd>A</kbd><kbd>D</kbd> 移动</span>
-        <span><kbd>W</kbd><kbd>空格</kbd> 跳跃</span>
-        <span><kbd>S</kbd> 下蹲</span>
-        <span><i>左键</i> 射击</span>
-        <span><kbd>1</kbd>-<kbd>4</kbd><kbd>Q</kbd> 切枪</span>
-        <span><kbd>M</kbd> 地图</span>
-      </footer>
+  <!-- ESC 菜单 -->
+  <div id="menu" hidden>
+    <div class="menu-card" role="dialog" aria-label="游戏菜单" aria-modal="true">
+      <aside class="menu-nav">
+        <div class="menu-brand"><span class="dot"></span>NINJA <b>ARENA</b></div>
+        <button type="button" class="menu-tab active" data-tab="settings">设置</button>
+        <button type="button" class="menu-tab" data-tab="keys">按键</button>
+        <div class="menu-foot">
+          <div><kbd>Esc</kbd> 关闭菜单</div>
+          <div>菜单打开时对局暂停</div>
+        </div>
+      </aside>
+
+      <section class="menu-page" data-page="settings">
+        <h2>设置</h2>
+        <p class="menu-sub">改动立即生效并保存在本地</p>
+
+        <label class="setting">
+          <div class="setting-info">
+            <b>镜头前视强度</b>
+            <small>镜头中心落在人物与鼠标连线上的比例，越大越偏向鼠标</small>
+          </div>
+          <input type="range" id="set-look" min="0" max="100" step="5" />
+          <output id="set-look-val">50%</output>
+        </label>
+
+        <label class="setting">
+          <div class="setting-info">
+            <b>镜头跟随速度</b>
+            <small>越小越拖尾柔和，越大越紧跟</small>
+          </div>
+          <input type="range" id="set-follow" min="4" max="20" step="1" />
+          <output id="set-follow-val">9</output>
+        </label>
+
+        <label class="setting">
+          <div class="setting-info">
+            <b>自动换弹</b>
+            <small>打空弹夹后自动换弹；关闭后需要手动按 R 换弹</small>
+          </div>
+          <span class="switch"><input type="checkbox" id="set-autoreload" /><i></i></span>
+        </label>
+
+        <label class="setting">
+          <div class="setting-info">
+            <b>画面暗角</b>
+            <small>屏幕四周的压暗效果</small>
+          </div>
+          <span class="switch"><input type="checkbox" id="set-vignette" /><i></i></span>
+        </label>
+
+        <button type="button" id="reset-settings" class="menu-btn">恢复默认设置</button>
+      </section>
+
+      <section class="menu-page" data-page="keys" hidden>
+        <h2>按键</h2>
+        <p class="menu-sub">点击「修改」后按下新按键；Esc 取消。左键射击、右键喷气固定为鼠标，数字键 1-4 / Q / 滚轮切枪固定。</p>
+        <div id="key-list" class="key-list"></div>
+        <button type="button" id="reset-keys" class="menu-btn">恢复默认按键</button>
+      </section>
+
+      <button type="button" id="menu-close" class="menu-close" aria-label="关闭菜单">×</button>
     </div>
   </div>
 

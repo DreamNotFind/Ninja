@@ -82,7 +82,7 @@ export class Renderer {
     }
 
     if (state.mapOpen) {
-      drawMapOverlay(ctx, view, world, match, match.local, camera, time);
+      drawMapOverlay(ctx, view, world, match, match.local, camera, time, state.mapKey || 'M');
     }
   }
 }

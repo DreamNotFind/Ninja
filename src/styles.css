@@ -51,6 +51,7 @@ body {
   opacity: 0;
   transition: opacity 0.18s ease, transform 0.18s ease;
   text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
+  z-index: 5;
 }
 #death-banner.show {
   opacity: 1;
@@ -76,7 +77,10 @@ body {
   flex-direction: column;
   justify-content: space-between;
   padding: 22px 26px;
+  transition: opacity 0.15s ease;
 }
+body.menu-open #hud { opacity: 0.18; }
+body.map-open #hud { opacity: 0; }
 
 .title {
   display: flex;
@@ -84,12 +88,14 @@ body {
   gap: 12px;
 }
 
-.title .dot {
+.title .dot,
+.menu-brand .dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: #ff4d5e;
   box-shadow: 0 0 12px 2px rgba(255, 77, 94, 0.85);
+  flex: none;
 }
 
 .title h1 {
@@ -100,10 +106,7 @@ body {
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
 }
 
-.title h1 b {
-  color: #5eead4;
-  font-weight: 700;
-}
+.title h1 b { color: #5eead4; font-weight: 700; }
 
 .title .tag {
   font-size: 11px;
@@ -117,43 +120,54 @@ body {
 
 .hud-bottom {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: flex-end;
-  gap: 20px;
 }
 
-/* 左下角状态面板 */
+/* ---------- 左下角状态面板 ---------- */
 .status {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 12px 14px 11px;
   border-radius: 14px;
-  background: rgba(8, 12, 30, 0.6);
+  background: rgba(8, 12, 30, 0.62);
   border: 1px solid rgba(130, 160, 255, 0.16);
   backdrop-filter: blur(6px);
-  min-width: 268px;
+  width: 302px;
 }
 
-.hp-row {
+.vital {
   display: flex;
   align-items: center;
   gap: 9px;
+  height: 18px;
 }
-
-.hp-row .label {
+.vital .label {
+  width: 26px;
+  flex: none;
   font-size: 11px;
-  letter-spacing: 2px;
-  color: #5eead4;
+  letter-spacing: 1px;
   font-weight: 700;
+  color: #5eead4;
 }
-
-.hp-bar {
+.vital.jet .label { color: #8fb7ff; }
+.vital .bar {
   flex: 1;
-  height: 10px;
+  height: 9px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
+}
+.vital .bar.jet { height: 7px; }
+.vital .num {
+  width: 30px;
+  flex: none;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #e8ecff;
 }
 
 #hp-fill {
@@ -164,36 +178,136 @@ body {
   background: linear-gradient(90deg, #2dd4bf, #a7f3d0);
   transition: width 0.1s linear, background 0.2s ease;
 }
+#hp-fill.low { background: linear-gradient(90deg, #ff4d5e, #ff8f9b); }
 
-#hp-fill.low {
-  background: linear-gradient(90deg, #ff4d5e, #ff8f9b);
+#energy-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #4f7cff, #9ee6ff);
+  transition: width 0.06s linear, background 0.2s ease;
+}
+#energy-fill.active {
+  background: linear-gradient(90deg, #7fe9ff, #eafcff);
+  box-shadow: 0 0 10px rgba(130, 225, 255, 0.85);
+}
+#energy-fill.low { background: linear-gradient(90deg, #ff8a4c, #ffd08a); }
+
+.regen-tag {
+  display: none;
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #8ef5d0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(94, 234, 212, 0.13);
+  white-space: nowrap;
+}
+.regen-tag.show {
+  display: inline-block;
+  animation: regenBlink 1.2s ease-in-out infinite;
+}
+@keyframes regenBlink {
+  50% { opacity: 0.45; }
 }
 
-#hp-num {
-  width: 30px;
-  text-align: right;
+/* 当前武器框 */
+.weapon-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(140, 170, 255, 0.14);
+}
+#gun-preview {
+  width: 100px;
+  height: 44px;
+  flex: none;
+  display: block;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+.weapon-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.weapon-name {
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: rgba(214, 224, 255, 0.85);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ammo {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ammo b {
+  font-size: 26px;
+  font-weight: 800;
+  color: #f2f5ff;
+  letter-spacing: 0.5px;
+  transition: color 0.15s ease;
+}
+.ammo b.low { color: #ff7b8a; }
+.ammo i {
+  font-style: normal;
   font-size: 13px;
-  font-weight: 700;
-  color: #e8ecff;
+  color: rgba(190, 204, 255, 0.45);
+  margin: 0 1px;
 }
+.ammo span {
+  font-size: 14px;
+  color: rgba(190, 204, 255, 0.62);
+  font-weight: 600;
+}
+.reload-tip {
+  min-height: 13px;
+  font-size: 10.5px;
+  letter-spacing: 1px;
+  color: rgba(190, 204, 255, 0.55);
+  white-space: nowrap;
+}
+.reload-tip.show.reloading { color: #ffcf80; }
+.reload-tip.show:not(.reloading) { color: #8fb7ff; }
 
+/* 武器槽：存活时锁定（只能阵亡倒计时里换枪） */
 .weapons {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
+  transition: opacity 0.15s ease;
+}
+.weapons.locked .wchip:not(.active) { opacity: 0.42; }
+.weapons.locked .wchip.active { opacity: 0.9; }
+.weapons:not(.locked) .wchip {
+  border-color: rgba(94, 234, 212, 0.32);
+  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.06) inset;
 }
 
 .wchip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 8px 4px 5px;
-  border-radius: 8px;
+  gap: 4px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 7px;
   border: 1px solid rgba(140, 160, 230, 0.2);
   background: rgba(255, 255, 255, 0.04);
   font-size: 11px;
-  color: rgba(210, 220, 255, 0.62);
-  transition: background 0.12s ease, color 0.12s ease;
+  color: rgba(210, 220, 255, 0.7);
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
   white-space: nowrap;
 }
 
@@ -203,7 +317,7 @@ body {
   background: rgba(255, 255, 255, 0.08);
   padding: 3px 4px;
   border-radius: 4px;
-  min-width: 16px;
+  min-width: 15px;
   text-align: center;
   box-shadow: none;
 }
@@ -214,7 +328,6 @@ body {
   color: #071022;
   font-weight: 700;
 }
-
 .wchip.active kbd {
   background: rgba(7, 16, 34, 0.85);
   color: #a7f3d0;
@@ -225,40 +338,7 @@ body {
   color: rgba(210, 220, 255, 0.62);
   letter-spacing: 0.5px;
 }
-
-.score b {
-  color: #e8ecff;
-  font-weight: 700;
-}
-
-/* 右下角按键提示 */
-.keys {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px 14px;
-  align-items: center;
-  font-size: 12px;
-  color: rgba(215, 222, 255, 0.8);
-  background: rgba(8, 12, 30, 0.55);
-  border: 1px solid rgba(130, 160, 255, 0.16);
-  padding: 10px 14px;
-  border-radius: 12px;
-  max-width: 620px;
-  backdrop-filter: blur(6px);
-}
-
-.keys span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.keys i {
-  font-style: normal;
-  color: #5eead4;
-}
+.score b { color: #e8ecff; font-weight: 700; margin: 0 2px; }
 
 kbd {
   font: 600 11px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -269,9 +349,305 @@ kbd {
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
   min-width: 20px;
   text-align: center;
+  display: inline-block;
 }
 
-@media (max-width: 900px) {
-  .hud-bottom { flex-direction: column; align-items: flex-start; }
-  .keys { justify-content: flex-start; }
+/* ---------- ESC 菜单 ---------- */
+#menu {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 6, 18, 0.72);
+  backdrop-filter: blur(7px);
+}
+#menu[hidden] { display: none; }
+
+.menu-card {
+  position: relative;
+  width: min(840px, 95vw);
+  height: min(560px, 90vh);
+  display: grid;
+  grid-template-columns: 196px 1fr;
+  border-radius: 18px;
+  overflow: hidden;
+  color: #e8ecff;
+  background: linear-gradient(155deg, rgba(19, 27, 60, 0.97), rgba(8, 12, 30, 0.98));
+  border: 1px solid rgba(120, 160, 255, 0.24);
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(94, 234, 212, 0.07) inset;
+  animation: menuIn 0.16s ease-out;
+}
+@keyframes menuIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.menu-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px 16px 18px;
+  background: rgba(5, 9, 24, 0.55);
+  border-right: 1px solid rgba(120, 160, 255, 0.12);
+}
+.menu-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 4px 18px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #cfd8ff;
+}
+.menu-brand b { color: #5eead4; }
+
+.menu-tab {
+  text-align: left;
+  padding: 12px 15px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(210, 220, 255, 0.72);
+  font: 600 14px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.menu-tab:hover { background: rgba(255, 255, 255, 0.055); color: #fff; }
+.menu-tab.active {
+  background: rgba(94, 234, 212, 0.13);
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #5eead4;
+}
+.menu-tab:focus-visible,
+.key-edit:focus-visible,
+.menu-btn:focus-visible,
+.menu-close:focus-visible {
+  outline: 2px solid rgba(94, 234, 212, 0.75);
+  outline-offset: 2px;
+}
+
+.menu-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(190, 204, 255, 0.5);
+}
+.menu-foot kbd {
+  background: rgba(255, 255, 255, 0.1);
+  color: #cfd8ff;
+  box-shadow: none;
+  padding: 3px 5px;
+  font-size: 10px;
+  min-width: 0;
+}
+
+.menu-page {
+  padding: 26px 30px 24px;
+  overflow-y: auto;
+}
+.menu-page[hidden] { display: none; }
+.menu-page h2 {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #f0f3ff;
+  margin-bottom: 6px;
+}
+.menu-sub {
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(185, 200, 255, 0.55);
+  margin-bottom: 14px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(120, 150, 230, 0.1);
+  cursor: pointer;
+}
+.setting-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.setting-info b { font-size: 14px; font-weight: 600; color: #e8ecff; }
+.setting-info small { font-size: 11.5px; line-height: 1.45; color: rgba(180, 195, 255, 0.55); }
+
+.setting input[type="range"] {
+  width: 170px;
+  flex: none;
+  accent-color: #5eead4;
+  cursor: pointer;
+}
+.setting output {
+  width: 44px;
+  flex: none;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  color: #5eead4;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 开关 */
+.switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  flex: none;
+}
+.switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.switch i {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(150, 170, 240, 0.28);
+  transition: background 0.15s ease, border-color 0.15s ease;
+  pointer-events: none;
+}
+.switch i::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #cfd8ff;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.switch input:checked + i {
+  background: rgba(94, 234, 212, 0.48);
+  border-color: #5eead4;
+}
+.switch input:checked + i::after {
+  transform: translateX(19px);
+  background: #06231f;
+}
+.switch input:focus-visible + i {
+  outline: 2px solid rgba(94, 234, 212, 0.75);
+  outline-offset: 2px;
+}
+
+.menu-btn {
+  margin-top: 18px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1px solid rgba(140, 165, 240, 0.28);
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(220, 228, 255, 0.85);
+  font: 600 12.5px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.menu-btn:hover {
+  background: rgba(94, 234, 212, 0.12);
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #b9f7ec;
+}
+
+/* 按键列表 */
+.key-list { display: flex; flex-direction: column; }
+.key-row {
+  display: grid;
+  grid-template-columns: 1fr auto 84px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(120, 150, 230, 0.1);
+}
+.key-row .action { font-size: 13px; color: #dfe6ff; }
+.key-codes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.key-codes kbd {
+  font: 600 11px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #dfe6ff;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(150, 170, 240, 0.22);
+  padding: 5px 7px;
+  border-radius: 5px;
+  box-shadow: none;
+  min-width: 24px;
+  text-align: center;
+}
+.key-edit {
+  font: 600 12px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #071022;
+  background: #5eead4;
+  border: none;
+  border-radius: 7px;
+  padding: 8px 10px;
+  width: 84px;
+  cursor: pointer;
+  transition: filter 0.12s ease, background 0.12s ease;
+}
+.key-edit:hover { filter: brightness(1.08); }
+.key-edit.capturing {
+  background: #ffcf80;
+  color: #3a2400;
+  animation: pulse 0.9s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% { opacity: 0.62; }
+}
+
+.menu-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(140, 165, 240, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(214, 224, 255, 0.72);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.menu-close:hover { background: rgba(255, 90, 110, 0.22); color: #fff; }
+
+@media (max-width: 720px) {
+  .menu-card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: min(620px, 92vh); }
+  .menu-nav {
+    flex-direction: row;
+    align-items: center;
+    padding: 12px 14px;
+    border-right: none;
+    border-bottom: 1px solid rgba(120, 160, 255, 0.12);
+  }
+  .menu-brand { margin: 0 10px 0 0; }
+  .menu-tab { padding: 9px 12px; }
+  .menu-foot { display: none; }
+  .menu-page { padding: 18px 18px 20px; }
+  .setting { flex-wrap: wrap; }
+  .setting input[type="range"] { width: 140px; }
 }
