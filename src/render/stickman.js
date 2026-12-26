@@ -169,6 +169,60 @@ function drawJetpack(ctx, p, pal, shoulder, hip, tdir, facing, time) {
 }
 
 /**
+ * 双腿目标点（本地坐标，脚底中心为原点，+x 为面朝方向）。
+ * runPhase 在 player.js 中按"移动方向相对朝向"带符号推进，配合这里的抬脚相位：
+ *  - 前进（相位递增）：抬脚发生在 sin(ph) < 0 的半周，此时 x 由后往前摆；支撑半周 x 由前向后蹬；
+ *  - 后退（相位递减）：同一公式自然反过来（支撑脚相对身体向前、抬起的脚向后摆）。
+ * 蹲姿行走：crouchMove 平滑权重驱动，双脚在静态蹲位附近交替抬起迈步，步幅/抬脚按蹲行速度缩放。
+ */
+export function legTargets(p) {
+  const pr = p.proneT || 0;
+  const c = p.crouchT || 0;
+  const air = p.airBlend || 0;
+  const speedN = clamp(Math.abs(p.vx) / PHYS.MOVE_SPEED, 0, 1);
+  const ph = p.runPhase || 0;
+  const stride = 15 * speedN;
+  const lift = 14 * speedN;
+
+  const runA = { x: Math.cos(ph) * stride, y: -Math.max(0, -Math.sin(ph)) * lift };
+  const runB = { x: Math.cos(ph + Math.PI) * stride, y: -Math.max(0, Math.sin(ph)) * lift };
+  const idleA = { x: 6, y: 0 };
+  const idleB = { x: -6, y: 0 };
+
+  // 蹲走：静态蹲位为 +12 / -11，走起来后向中间收一点并交替抬起
+  const cMove = clamp(p.crouchMove || 0, 0, 1) * (1 - air);
+  const cStride = 10 * cMove;
+  const cLift = 7 * cMove;
+  const crouchA = { x: lerp(12, 2, cMove) + Math.cos(ph) * cStride, y: -Math.max(0, -Math.sin(ph)) * cLift };
+  const crouchB = { x: lerp(-11, -2, cMove) - Math.cos(ph) * cStride, y: -Math.max(0, Math.sin(ph)) * cLift };
+
+  const gA = lerp2(lerp2(idleA, runA, speedN), crouchA, c);
+  const gB = lerp2(lerp2(idleB, runB, speedN), crouchB, c);
+
+  // vy < 0 上升（收腿），vy > 0 下落（伸腿准备落地）
+  const rise = clamp(p.vy / 650, -1, 1);
+  const upK = (1 - rise) / 2;
+  const airA = { x: lerp(17, 12, upK), y: lerp(-6, -21, upK) };
+  const airB = { x: lerp(-15, -10, upK), y: lerp(-3, -15, upK) };
+
+  let footA = lerp2(gA, airA, air);
+  let footB = lerp2(gB, airB, air);
+
+  // 趴姿双脚：拖在身后；空中（俯冲）再抬高一些，腿几乎伸直
+  const crawl = Math.sin(ph * 1.4) * speedN * 1.2;
+  const crawlA = { x: -34, y: -3 - crawl };
+  const crawlB = { x: -32, y: -8 + crawl };
+  const diveA = { x: -35, y: -9 };
+  const diveB = { x: -33, y: -14 };
+  const proneFootA = lerp2(crawlA, diveA, air);
+  const proneFootB = lerp2(crawlB, diveB, air);
+  footA = lerp2(footA, proneFootA, pr);
+  footB = lerp2(footB, proneFootB, pr);
+
+  return { footA, footB };
+}
+
+/**
  * 画一个火柴人忍者。
  * 约定：p.x, p.y 是脚底中心；p.palette 可选（用于区分玩家/人机配色）；
  * p.muzzleFlash > 0 时在枪口画火光；p.recoil (0..1) 控制枪身后坐位移。
@@ -236,39 +290,7 @@ export function drawNinja(ctx, p, time) {
   const tdirEff = { x: tdx / tdl, y: tdy / tdl };
 
   // ---- 2. 脚的目标位置：地面姿态 ↔ 空中姿态 ↔ 趴姿 ----
-  const ph = p.runPhase || 0;
-  const stride = 15 * speedN;
-  const lift = 14 * speedN;
-
-  const runA = { x: Math.cos(ph) * stride, y: -Math.max(0, Math.sin(ph)) * lift };
-  const runB = { x: Math.cos(ph + Math.PI) * stride, y: -Math.max(0, Math.sin(ph + Math.PI)) * lift };
-  const idleA = { x: 6, y: 0 };
-  const idleB = { x: -6, y: 0 };
-  const crouchA = { x: 12, y: 0 };
-  const crouchB = { x: -11, y: 0 };
-
-  const gA = lerp2(lerp2(idleA, runA, speedN), crouchA, c);
-  const gB = lerp2(lerp2(idleB, runB, speedN), crouchB, c);
-
-  // vy < 0 上升（收腿），vy > 0 下落（伸腿准备落地）
-  const rise = clamp(p.vy / 650, -1, 1);
-  const upK = (1 - rise) / 2;
-  const airA = { x: lerp(17, 12, upK), y: lerp(-6, -21, upK) };
-  const airB = { x: lerp(-15, -10, upK), y: lerp(-3, -15, upK) };
-
-  let footA = lerp2(gA, airA, air);
-  let footB = lerp2(gB, airB, air);
-
-  // 趴姿双脚：拖在身后；空中（俯冲）再抬高一些，腿几乎伸直
-  const crawl = Math.sin(ph * 1.4) * speedN * 1.2;
-  const crawlA = { x: -34, y: -3 - crawl };
-  const crawlB = { x: -32, y: -8 + crawl };
-  const diveA = { x: -35, y: -9 };
-  const diveB = { x: -33, y: -14 };
-  const proneFootA = lerp2(crawlA, diveA, air);
-  const proneFootB = lerp2(crawlB, diveB, air);
-  footA = lerp2(footA, proneFootA, pr);
-  footB = lerp2(footB, proneFootB, pr);
+  const { footA, footB } = legTargets(p);
 
   // ---- 3. 四肢 IK ----
   const legLen = 21;

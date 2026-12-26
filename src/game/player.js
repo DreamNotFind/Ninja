@@ -1,4 +1,4 @@
-import { lerp, moveToward, damp } from '../core/math.js';
+import { clamp, lerp, moveToward, damp } from '../core/math.js';
 import { WEAPONS } from './weapons.js';
 
 // 火柴人模型缩放：绘制、碰撞盒高度、肩部/枪口坐标都以它为准
@@ -73,7 +73,8 @@ export function createPlayer(x, y) {
     proneT: 0, // 趴姿权重 0..1
     forcedLow: false, // 头顶空间不足被压着：想站也站不起来
     airBlend: 0, // 0 着地姿态 -> 1 空中姿态
-    runPhase: 0, // 跑步动画相位
+    runPhase: 0, // 跑步动画相位（前进递增、后退递减）
+    crouchMove: 0, // 蹲走动画权重 0..1（速度平滑，停步后回落为静态蹲姿）
     coyote: 0,
     jumpBuffer: 0,
     jumpHeld: false,
@@ -359,10 +360,16 @@ export function updatePlayer(p, ctl, dt, world) {
     p.vy = 0;
   }
 
-  // 跑步动画相位：只在地面且确实在移动时推进
+  // 跑步动画相位：只在地面且确实在移动时推进。
+  // 推进方向按"移动方向相对朝向"的符号：前进（与面向同向）相位递增、后退递减，
+  // 这样配合抬脚相位始终是"抬起的脚向前摆、落地的脚相对身体向后蹬"。
   if (p.onGround && Math.abs(p.vx) > 24) {
-    p.runPhase += dt * (4 + Math.abs(p.vx) * 0.03);
+    const dir = p.vx * p.facing >= 0 ? 1 : -1;
+    p.runPhase += dir * dt * (4 + Math.abs(p.vx) * 0.03);
   }
+  // 蹲走动画权重：按蹲行速度平滑，起步/停步时脚不会瞬间跳位
+  const crouchMoveTarget = p.onGround ? clamp(Math.abs(p.vx) / P.CROUCH_SPEED, 0, 1) : 0;
+  p.crouchMove += (crouchMoveTarget - p.crouchMove) * damp(12, dt);
 
   p.jumpHeld = jumpHeld;
   return p;

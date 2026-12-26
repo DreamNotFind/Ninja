@@ -179,6 +179,8 @@ function popScore(el) {
 
 // ---------- 视口 ----------
 // 视角宽高以"世界单位"计，scale 为 CSS 像素/世界单位
+const VIEW_MIN_W = 1360; // 最窄视野宽度（世界单位）
+const VIEW_MIN_H = 880; // 最扁视野高度（世界单位）
 const view = { cssW: 1280, cssH: 720, dpr: 1, scale: 1, viewW: 1280, viewH: 720 };
 
 function resize() {
@@ -191,8 +193,9 @@ function resize() {
   canvas.style.width = cssW + 'px';
   canvas.style.height = cssH + 'px';
 
-  // 同时限制最窄视野（宽 1120）和最扁视野（高 800），保证不同窗口下体验接近
-  const scale = Math.max(cssW / 1120, cssH / 800);
+  // 视野基准（世界单位）：保证最窄视野宽 VIEW_MIN_W、最扁视野高 VIEW_MIN_H，不同窗口体验接近。
+  // 比早期 1120×800 拉远约 18%，同屏能看到更多地形与敌人。
+  const scale = Math.max(cssW / VIEW_MIN_W, cssH / VIEW_MIN_H);
   view.cssW = cssW;
   view.cssH = cssH;
   view.dpr = dpr;
