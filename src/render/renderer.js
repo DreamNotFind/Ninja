@@ -1,8 +1,11 @@
-// 场景渲染：把世界坐标按镜头变换画到 2D Canvas 上
+// 场景渲染：按镜头变换画世界、角色、子弹与粒子，再叠加屏幕空间的准星反馈和大地图
 import { TAU, clamp } from '../core/math.js';
 import { PILLARS, PILLAR_TOP } from '../game/world.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
+import { drawMapOverlay } from './mapview.js';
+
+const FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 export class Renderer {
   constructor(canvas, ctx) {
@@ -11,8 +14,9 @@ export class Renderer {
     this.bg = createBackground();
   }
 
+  // state: { world, match, camera, view, time, mapOpen, mouse:{x,y} }
   render(state) {
-    const { world, player, camera, view, time } = state;
+    const { world, match, camera, view, time } = state;
     const ctx = this.ctx;
 
     // ---- 屏幕空间：背景 ----
@@ -54,10 +58,32 @@ export class Renderer {
     }
 
     drawLanterns(ctx, world, time);
-    drawPlayerShadow(ctx, player, world);
-    drawNinja(ctx, player, time);
 
+    // 子弹画在地形之上、角色之下
+    drawBullets(ctx, match);
+
+    // 角色：先影子，再本体，最后血条/名字
+    for (const p of match.players) {
+      if (!p.alive) continue;
+      drawPlayerShadow(ctx, p, world);
+      drawNinja(ctx, p, time);
+    }
+    for (const p of match.players) {
+      if (!p.alive) continue;
+      drawNameplate(ctx, p);
+    }
+
+    drawParticles(ctx, match);
     ctx.restore();
+
+    // ---- 屏幕空间叠加 ----
+    if (match.hitMark > 0 && state.mouse) {
+      drawHitMarker(ctx, state.mouse.x, state.mouse.y, match.hitMark);
+    }
+
+    if (state.mapOpen) {
+      drawMapOverlay(ctx, view, world, match, match.local, camera, time);
+    }
   }
 }
 
@@ -353,24 +379,113 @@ function drawLanterns(ctx, world, time) {
   }
 }
 
-// ---------- 人物投影 ----------
+// ---------- 角色附属视觉 ----------
 
-function drawPlayerShadow(ctx, player, world) {
+function drawPlayerShadow(ctx, p, world) {
   // 找出人物正下方最近的可站立表面
   let bestY = null;
-  let bestD = 300;
+  let bestD = 280;
   for (const s of world.solids) {
-    if (player.x + 8 < s.x || player.x - 8 > s.x + s.w) continue;
-    const d = s.y - player.y;
+    if (p.x + 6 < s.x || p.x - 6 > s.x + s.w) continue;
+    const d = s.y - p.y;
     if (d < -2 || d > bestD) continue;
     bestD = d;
     bestY = s.y;
   }
   if (bestY === null) return;
 
-  const k = 1 - clamp(bestD / 300, 0, 1);
+  const k = 1 - clamp(bestD / 280, 0, 1);
   ctx.fillStyle = `rgba(2, 4, 14, ${0.1 + 0.3 * k})`;
   ctx.beginPath();
-  ctx.ellipse(player.x, bestY + 2.5, 14 + 11 * k, 4 + 2 * k, 0, 0, TAU);
+  ctx.ellipse(p.x, bestY + 2.2, 10 + 9 * k, 3.2 + 1.6 * k, 0, 0, TAU);
   ctx.fill();
+}
+
+function drawNameplate(ctx, p) {
+  const cx = p.x;
+  const top = p.y - p.height - 15;
+  const w = 42;
+  const h = 4.2;
+  const xx = cx - w / 2;
+  const tag = (p.palette && p.palette.tag) || '#dfe6ff';
+
+  ctx.font = `600 10.5px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = 'rgba(6, 10, 24, 0.6)';
+  ctx.fillText(p.name, cx + 0.7, top - 4.3);
+  ctx.fillStyle = tag;
+  ctx.fillText(p.name, cx, top - 5);
+
+  ctx.fillStyle = 'rgba(6, 10, 24, 0.72)';
+  rr(ctx, xx - 1.5, top - 1.5, w + 3, h + 3, 3.6);
+  ctx.fill();
+
+  const hpK = clamp(p.hp / p.maxHp, 0, 1);
+  ctx.fillStyle = hpK > 0.5 ? '#5eead4' : hpK > 0.25 ? '#ffcf80' : '#ff5d70';
+  rr(ctx, xx, top, Math.max(2.5, w * hpK), h, 2.1);
+  ctx.fill();
+}
+
+function drawBullets(ctx, match) {
+  for (const b of match.bullets) {
+    const sp = Math.hypot(b.vx, b.vy) || 1;
+    const nx = b.vx / sp;
+    const ny = b.vy / sp;
+    const len = Math.min(34, sp * 0.007 + 8);
+    const tx = b.x - nx * len;
+    const ty = b.y - ny * len;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = b.color;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 1.9, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawParticles(ctx, match) {
+  for (const q of match.particles) {
+    const a = clamp(q.life / q.maxLife, 0, 1);
+    ctx.globalAlpha = Math.min(1, a * 1.4);
+    ctx.fillStyle = q.color;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, q.size * (0.45 + 0.55 * a), 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// 准星命中反馈：鼠标位置画红色 X
+function drawHitMarker(ctx, x, y, k) {
+  const a = clamp(k / 0.16, 0, 1);
+  const r1 = 5;
+  const r2 = 10 + (1 - a) * 3;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = '#ff6b7a';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    ctx.moveTo(x + sx * r1, y + sy * r1);
+    ctx.lineTo(x + sx * r2, y + sy * r2);
+  }
+  ctx.stroke();
+  ctx.restore();
 }

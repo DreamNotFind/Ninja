@@ -1,0 +1,55 @@
+// 武器表：只放数据与行为参数，开火逻辑在 match.js 里统一处理（本地玩家和人机共用）
+export const WEAPONS = [
+  {
+    id: 'rifle',
+    name: '突击步枪',
+    auto: true, // 按住连发
+    interval: 0.11,
+    damage: 9,
+    pellets: 1,
+    spread: 0.045, // 弧度
+    speed: 4200, // 子弹速度 px/s
+    range: 1250, // 最大飞行距离 px
+    knock: 26, // 后坐/击退强度
+    color: '#5eead4',
+  },
+  {
+    id: 'shotgun',
+    name: '霰弹枪',
+    auto: false,
+    interval: 0.72,
+    damage: 7,
+    pellets: 8,
+    spread: 0.17,
+    speed: 3000,
+    range: 520,
+    knock: 150,
+    color: '#ffb86b',
+  },
+  {
+    id: 'pistol',
+    name: '手枪',
+    auto: false,
+    interval: 0.22,
+    damage: 17,
+    pellets: 1,
+    spread: 0.025,
+    speed: 3900,
+    range: 1000,
+    knock: 50,
+    color: '#ffe08a',
+  },
+  {
+    id: 'sniper',
+    name: '狙击枪',
+    auto: false,
+    interval: 1.15,
+    damage: 80,
+    pellets: 1,
+    spread: 0.004,
+    speed: 6500,
+    range: 2600,
+    knock: 240,
+    color: '#8fb7ff',
+  },
+];

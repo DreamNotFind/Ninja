@@ -6,6 +6,17 @@ export const WORLD_H = 1600;
 
 export const SPAWN = { x: 1800, y: 1240 };
 
+// 重生点候选（地面中央 / 左塔顶 / 右塔顶 / 顶部中央平台）
+export const SPAWN_POINTS = [
+  { x: 1800, y: 1240 },
+  { x: 500, y: 880 },
+  { x: 3160, y: 860 },
+  { x: 1800, y: 560 },
+];
+
+// 人机初始位置（左塔顶，会自己跳下来接近玩家，给玩家一点开局缓冲）
+export const BOT_SPAWN = { x: 520, y: 880 };
+
 // kind 说明：
 //   ground —— 地面（真实体）
 //   block  —— 塔楼/建筑（真实体，四面可撞）
@@ -53,6 +64,8 @@ export function createWorld() {
     w: WORLD_W,
     h: WORLD_H,
     spawn: { ...SPAWN },
+    spawnPoints: SPAWN_POINTS.map((s) => ({ ...s })),
+    botSpawn: { ...BOT_SPAWN },
     solids: SOLIDS.map((s) => ({ ...s })),
     lanterns: LANTERNS.map((l) => ({ ...l })),
   };

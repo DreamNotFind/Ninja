@@ -9,19 +9,41 @@
 <body>
   <canvas id="game"></canvas>
   <div id="vignette"></div>
+  <div id="damage-flash"></div>
+  <div id="death-banner">
+    <b>已阵亡</b>
+    <span id="respawn-text"></span>
+  </div>
+
   <div id="hud">
     <header class="title">
       <span class="dot"></span>
       <h1>NINJA <b>ARENA</b></h1>
-      <span class="tag">原型 v0.1 · 本地单机</span>
+      <span class="tag">原型 v0.2 · 单机 + 人机</span>
     </header>
-    <footer class="keys">
-      <span><kbd>A</kbd><kbd>D</kbd> 移动</span>
-      <span><kbd>W</kbd><kbd>空格</kbd> 跳跃</span>
-      <span><kbd>S</kbd> 下蹲（平台上蹲跳可下穿）</span>
-      <span><i>鼠标</i> 瞄准 · 镜头随鼠标前视</span>
-    </footer>
+
+    <div class="hud-bottom">
+      <section class="panel status">
+        <div class="hp-row">
+          <span class="label">生命</span>
+          <div class="hp-bar"><i id="hp-fill"></i></div>
+          <span id="hp-num">100</span>
+        </div>
+        <div id="weapons" class="weapons"></div>
+        <div class="score">击杀 <b id="kills">0</b> · 阵亡 <b id="deaths">0</b></div>
+      </section>
+
+      <footer class="keys">
+        <span><kbd>A</kbd><kbd>D</kbd> 移动</span>
+        <span><kbd>W</kbd><kbd>空格</kbd> 跳跃</span>
+        <span><kbd>S</kbd> 下蹲</span>
+        <span><i>左键</i> 射击</span>
+        <span><kbd>1</kbd>-<kbd>4</kbd><kbd>Q</kbd> 切枪</span>
+        <span><kbd>M</kbd> 地图</span>
+      </footer>
+    </div>
   </div>
+
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

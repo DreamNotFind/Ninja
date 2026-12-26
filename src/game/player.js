@@ -1,5 +1,17 @@
 import { clamp, clamp01, lerp, moveToward, damp } from '../core/math.js';
 
+// 火柴人模型缩放：绘制、碰撞盒高度、肩部/枪口坐标都以它为准
+export const NINJA_SCALE = 0.78;
+
+// 未缩放模型尺寸（本地坐标，脚底为 0）：站立总高约 92，蹲姿约 76
+const MODEL = {
+  hipStand: -40,
+  hipCrouch: -27,
+  torsoStand: 29,
+  torsoCrouch: 25,
+  shoulderToMuzzle: 21 + 34,
+};
+
 // 手感参数（单位：像素、秒）
 export const PHYS = {
   GRAVITY: 2400,
@@ -14,9 +26,9 @@ export const PHYS = {
   FRICTION_AIR: 400,
   COYOTE: 0.1, // 离开平台后的宽容起跳时间
   JUMP_BUFFER: 0.12, // 落地前的预输入时间
-  STAND_H: 88,
-  CROUCH_H: 54,
-  WIDTH: 22,
+  STAND_H: Math.round(92 * NINJA_SCALE), // 72
+  CROUCH_H: Math.round(60 * NINJA_SCALE), // 47 → 实取 47，略低于蹲姿视觉高度
+  WIDTH: 20,
   BOUND_MARGIN: 26,
 };
 
@@ -38,16 +50,25 @@ export function createPlayer(x, y) {
     coyote: 0,
     jumpBuffer: 0,
     dropTimer: 0, // 下穿单向平台的忽略计时
-    // 以下仅为动画/后续联机预留
     jumpHeld: false,
   };
 }
 
-// 肩部世界坐标（瞄准射线的起点）。与火柴人绘制保持同一套躯干参数。
+// 肩部世界坐标（瞄准射线起点、子弹起点基准）。与 stickman.js 的模型参数保持一致。
 export function getShoulderPoint(p) {
-  const hipY = p.y + lerp(-40, -27, p.crouchT);
-  const torsoLen = lerp(29, 25, p.crouchT);
+  const hipY = p.y + lerp(MODEL.hipStand, MODEL.hipCrouch, p.crouchT) * NINJA_SCALE;
+  const torsoLen = lerp(MODEL.torsoStand, MODEL.torsoCrouch, p.crouchT) * NINJA_SCALE;
   return { x: p.x, y: hipY - torsoLen };
+}
+
+// 枪口世界坐标（子弹出生点）
+export function getMuzzle(p) {
+  const s = getShoulderPoint(p);
+  const reach = MODEL.shoulderToMuzzle * NINJA_SCALE;
+  return {
+    x: s.x + Math.cos(p.aim) * reach,
+    y: s.y + Math.sin(p.aim) * reach + 3 * NINJA_SCALE,
+  };
 }
 
 // 用鼠标的世界坐标更新瞄准方向：身体朝鼠标一侧

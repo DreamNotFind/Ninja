@@ -11,8 +11,8 @@ export const CAMERA = {
   FOLLOW_RATE: 9,
 };
 
-// 镜头以躯干中心为锚点（人物脚底 p.y 往上 44）
-const BODY_OFFSET_Y = 44;
+// 镜头以躯干中心为锚点（人物脚底 p.y 往上 34，随火柴人缩小调整）
+const BODY_OFFSET_Y = 34;
 
 export class Camera {
   constructor(worldW, worldH) {

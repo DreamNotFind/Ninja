@@ -15,6 +15,16 @@ export const moveToward = (v, target, maxDelta) => {
   return v + Math.sign(d) * maxDelta;
 };
 
+// 把角度规整到 (-PI, PI]
+export const wrapAngle = (a) => {
+  a = (a + Math.PI) % (Math.PI * 2);
+  if (a < 0) a += Math.PI * 2;
+  return a - Math.PI;
+};
+
+// 从 from 转到 to 的最短角度差
+export const angleDiff = (to, from) => wrapAngle(to - from);
+
 // 帧率无关的指数平滑系数：rate 越大越跟手
 export const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 
