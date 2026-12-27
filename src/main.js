@@ -125,7 +125,7 @@ function handleBanned(info) {
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
 const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal' };
-const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master'];
+const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master', 'grandmaster'];
 const DEFAULT_HUD_TAG = `${VERSION_LABEL} · 单人 / 联机房间`;
 
 function clampNum(v, lo, hi, fallback) {

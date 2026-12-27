@@ -875,6 +875,11 @@ function respawnPlayer(match, p) {
     p.ai.swapCd = 0;
     p.ai.assault = false;
     p.ai.plan = null;
+    p.ai.dodgeT = 0;
+    p.ai.dodgeKind = '';
+    p.ai.dodgeDir = 0;
+    p.ai.dodgeStarted = false;
+    p.ai.dodgeCd = 0;
   }
   match.events.push({ type: 'respawn', id: p.id, x: pt.x, y: pt.y });
 }

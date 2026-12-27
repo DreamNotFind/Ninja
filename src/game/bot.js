@@ -1,7 +1,7 @@
 // 人机 AI：和本地玩家共用同一套 updatePlayer 物理与武器/弹药系统，只负责"产生输入"
 // 目标在高处时用喷气背包强攻：走到一条直通目标高度的"净空起飞列"，一口气升到巡航高度，再平飞过去落到同一层；途中更高的平台/墙会自动抬高巡航高度越过
 import { clamp, angleDiff } from '../core/math.js';
-import { updatePlayer, getShoulderPoint } from './player.js';
+import { updatePlayer, getShoulderPoint, PHYS } from './player.js';
 import { raycastSolids } from './combat.js';
 import { shapeTopAt } from './geometry.js';
 import { WEAPONS } from './weapons.js';
@@ -14,12 +14,20 @@ const ENERGY_LIMIT = 88; // 估算耗能超过它的起飞列直接不要（一�
 
 // 人机实力档位（设置面板可调，对局中随时生效）：
 // aimErr 瞄准抖动上限(rad)、turn 转枪速度(rad/s)、aggro 重生后的反应延迟(s)、
-// burst 点射时长倍率、rest 歇火时长倍率、fire 单发节奏倍率、headChance 每轮瞄准瞄头的概率
+// burst 点射时长倍率、rest 歇火时长倍率、fire 单发节奏倍率、headChance 每轮瞄准瞄头的概率、
+// dodge 身法闪避（读取来袭弹道，主动跳跃 / 下蹲 / 翻滚 / 喷气变向）
+const MASTER_GUN = { aimErr: 0.045, turn: 8.8, aggro: 0.25, burst: 1.6, rest: 0.36, fire: 0.9, headChance: 0.4 };
+
 export const BOT_SKILLS = [
   { id: 'easy', name: '简单', desc: '反应慢半拍，枪口抖得厉害，点射短、歇火久', aimErr: 0.255, turn: 2.8, aggro: 1.9, burst: 0.7, rest: 1.7, fire: 1.45, headChance: 0 },
   { id: 'normal', name: '普通', desc: '标准人机：中等枪法与反应，瞄躯干偶尔自然爆头', aimErr: 0.14, turn: 5.0, aggro: 1.0, burst: 1.0, rest: 1.0, fire: 1.0, headChance: 0 },
   { id: 'hard', name: '困难', desc: '转身更快、瞄准更稳、点射更久，开始有意识地瞄头', aimErr: 0.085, turn: 6.8, aggro: 0.55, burst: 1.32, rest: 0.62, fire: 0.95, headChance: 0.16 },
-  { id: 'master', name: '大师', desc: '几乎不失误：瞄准极稳、歇火极短，经常瞄头', aimErr: 0.045, turn: 8.8, aggro: 0.25, burst: 1.6, rest: 0.36, fire: 0.9, headChance: 0.4 },
+  { id: 'master', name: '大师', desc: '几乎不失误：瞄准极稳、歇火极短，经常瞄头', ...MASTER_GUN },
+  {
+    id: 'grandmaster', name: '宗师',
+    desc: '枪法与大师完全相同；会读你的弹道，主动跳跃、下蹲、翻滚与喷气变向躲避射击',
+    ...MASTER_GUN, dodge: true,
+  },
 ];
 const SKILL_BY_ID = new Map(BOT_SKILLS.map((s) => [s.id, s]));
 export const DEFAULT_BOT_SKILL = 'normal';
@@ -46,6 +54,12 @@ export function createBotState(skillId = DEFAULT_BOT_SKILL) {
     swapCd: 0, // 切主/副武器的冷却
     assault: false, // 强攻中：目标在比自己高的位置，准备飞上去
     plan: null, // 强攻计划：{ x: 起飞列, baseY: 起飞高度, goalY: 目标层基准高度, cruiseY: 实际巡航高度, phase: 'walk'|'ascend'|'cruise'|'drop' }
+    // 宗师身法闪避：读取来袭子弹，触发后短时间做一个闪避动作
+    dodgeT: 0, // 当前闪避动作剩余时间
+    dodgeKind: '', // 'jump' | 'prone' | 'roll' | 'jet' | 'move'
+    dodgeDir: 0, // 闪避横向方向 -1 / 1
+    dodgeStarted: false, // 本帧刚触发（翻滚首帧需要按住喷气 + 方向）
+    dodgeCd: 0, // 两次闪避之间的冷却
   };
 }
 
@@ -179,6 +193,179 @@ function aimPoint(p, head = false) {
     y = p.y - p.height + hh * 0.5;
   }
   return { x, y };
+}
+
+// ---------- 宗师身法：预测并躲避来袭子弹 ----------
+
+// 一颗子弹在短时间内是否会进入人机判定框（带少量余量，擦身而过也会触发闪避）
+// 返回最早进入时间与进入点；被地形挡住 / 已经飞过 / 剩余射程不够则不算威胁
+function incomingThreat(bot, b, solids) {
+  if (!b || b.owner === bot.id) return null;
+  const sp = Math.hypot(b.vx, b.vy);
+  if (sp < 1) return null;
+  const maxT = Math.min(0.5, b.life / sp);
+  if (maxT <= 0) return null;
+  const half = bot.width / 2 + (b.explode ? 24 : 8);
+  const top = bot.y - bot.height - (b.explode ? 18 : 7);
+  const bottom = bot.y + (b.explode ? 18 : 7);
+  let tmin = 0;
+  let tmax = maxT;
+  if (Math.abs(b.vx) < 1e-6) {
+    if (b.x < bot.x - half || b.x > bot.x + half) return null;
+  } else {
+    let t1 = (bot.x - half - b.x) / b.vx;
+    let t2 = (bot.x + half - b.x) / b.vx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (Math.abs(b.vy) < 1e-6) {
+    if (b.y < top || b.y > bottom) return null;
+  } else {
+    let t1 = (top - b.y) / b.vy;
+    let t2 = (bottom - b.y) / b.vy;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (tmin < 0 || tmax < 0) return null;
+  const x = b.x + b.vx * tmin;
+  const y = b.y + b.vy * tmin;
+  if (raycastSolids(b.x, b.y, x, y, solids)) return null;
+  return { b, t: tmin, x, y };
+}
+
+// 横向闪避选边：优先选脚下有落脚面、且不贴地图边界的一侧
+function dodgeSide(world, bot, want, ahead = 80) {
+  const ok = (d) => {
+    const nx = bot.x + d * ahead;
+    if (nx < 36 || nx > world.w - 36) return false;
+    if (bot.onGround && !groundAhead(world, bot, d, 90)) return false;
+    return true;
+  };
+  if (ok(want)) return want;
+  if (ok(-want)) return -want;
+  return want;
+}
+
+// 爆炸弹（火箭）：弹体本身或撞墙 / 到程后的爆心只要进入爆风范围就算威胁
+function explosiveThreat(bot, b, solids) {
+  const sp = Math.hypot(b.vx, b.vy);
+  if (sp < 1) return null;
+  const maxT = Math.min(0.8, b.life / sp);
+  if (maxT <= 0) return null;
+  const reach = (b.explode.radius || 100) + 12;
+  const cx = bot.x;
+  const cy = bot.y - bot.height / 2;
+
+  const ex = b.x + b.vx * maxT;
+  const ey = b.y + b.vy * maxT;
+  const wall = raycastSolids(b.x, b.y, ex, ey, solids);
+  const stopT = wall ? wall.t * maxT : maxT;
+  const endX = wall ? wall.x : ex;
+  const endY = wall ? wall.y : ey;
+
+  // 飞行途中距离人机最近的点（相对人机当前速度做一点预判）
+  const rvx = b.vx - bot.vx * 0.5;
+  const rvy = b.vy - (bot.onGround ? 0 : bot.vy * 0.6);
+  const rx = b.x - cx;
+  const ry = b.y - cy;
+  const vv = rvx * rvx + rvy * rvy;
+  const tc = vv > 1 ? clamp(-(rx * rvx + ry * rvy) / vv, 0, stopT) : 0;
+  const px = rx + rvx * tc;
+  const py = ry + rvy * tc;
+  const dMin = Math.hypot(px, py);
+  const dEnd = Math.hypot(endX - cx, endY - cy);
+  const hitEnd = dEnd < reach;
+  const hitPath = dMin < reach;
+  if (!hitEnd && !hitPath) return null;
+  if (hitEnd && (!hitPath || stopT <= tc)) {
+    if (stopT > 0.7) return null;
+    return { b, t: stopT, x: endX, y: endY, blast: true };
+  }
+  if (tc > 0.7) return null;
+  return { b, t: tc, x: b.x + b.vx * tc, y: b.y + b.vy * tc, blast: true };
+}
+
+// 找出最紧急的一颗敌方子弹，按弹道位置挑选闪避动作：
+// 偏上（头 / 上胸）的横向子弹 → 下蹲 / 趴低；中下路 → 起跳或翻滚；竖直 / 斜向 → 横移或翻滚
+function pickDodge(match, bot, target, world) {
+  let best = null;
+  for (const b of match.bullets) {
+    if (match.mode === 'teams' && b.team && b.team === bot.team) continue;
+    const th = b.explode ? explosiveThreat(bot, b, world.solids) : incomingThreat(bot, b, world.solids);
+    if (th && (!best || th.t < best.t)) best = th;
+  }
+  if (!best) return null;
+  const energy = bot.energy;
+  const onGround = bot.onGround;
+  const canRoll = bot.rollT <= 0 && energy >= PHYS.ROLL_COST + 1;
+  if (best.blast) {
+    // 爆风：水平飞来的火箭优先拔高 / 翻滚离开地面爆心；竖直落下的火箭则横向翻滚躲开
+    const sp = Math.hypot(best.b.vx, best.b.vy) || 1;
+    const flat = Math.abs(best.b.vy / sp) <= 0.72;
+    let side = Math.abs(bot.x - best.x) > 6
+      ? Math.sign(bot.x - best.x)
+      : target && Math.abs(target.x - bot.x) > 16 ? Math.sign(bot.x - target.x) : (Math.random() < 0.5 ? -1 : 1);
+    side = dodgeSide(world, bot, side);
+    const rollSafe = !onGround || groundAhead(world, bot, side, 190);
+    let kind;
+    if (flat) {
+      if (energy > 12) kind = 'jet';
+      else if (onGround) kind = 'leap';
+      else if (canRoll && rollSafe) kind = 'roll';
+      else kind = 'move';
+    } else if (canRoll && rollSafe) {
+      kind = 'roll';
+    } else if (energy > 12) {
+      kind = 'jet';
+    } else if (onGround) {
+      kind = 'leap';
+    } else {
+      kind = 'move';
+    }
+    return { kind, dir: side, blast: true };
+  }
+  const { b, y: hitY } = best;
+  const sp = Math.hypot(b.vx, b.vy) || 1;
+  const uy = b.vy / sp;
+  const cy = bot.y - bot.height / 2;
+
+  // 横向选边：斜向 / 竖直子弹沿垂直弹道方向退开；水平子弹则偏向远离射手一侧
+  let side = 0;
+  if (Math.abs(uy) > 0.42) {
+    const cross = (bot.x - b.x) * b.vy - (cy - b.y) * b.vx;
+    side = Math.sign(cross || 1) * Math.sign(uy);
+  } else if (target && Math.abs(target.x - bot.x) > 16) {
+    side = Math.sign(bot.x - target.x);
+  }
+  if (!side) side = Math.random() < 0.5 ? -1 : 1;
+  side = dodgeSide(world, bot, side);
+
+  const rollSafe = !onGround || groundAhead(world, bot, side, 190);
+  const steep = Math.abs(uy) > 0.72; // 以竖直下落为主：靠横向位移 / 翻滚躲开
+  const upper = hitY < bot.y - bot.height * 0.56; // 弹道偏上：下蹲趴低比起跳更快
+
+  let kind;
+  if (steep) {
+    kind = canRoll ? 'roll' : 'move';
+  } else if (!onGround) {
+    if (canRoll) kind = 'roll';
+    else if (energy > 20) kind = 'jet';
+    else return null;
+  } else if (upper) {
+    kind = 'prone';
+  } else if (canRoll && rollSafe && Math.random() < 0.42) {
+    kind = 'roll';
+  } else if (energy > 26 && Math.random() < 0.22) {
+    kind = 'jet';
+  } else {
+    kind = 'jump';
+  }
+  if (kind === 'roll' && !rollSafe) kind = onGround ? 'jump' : 'move';
+  return { kind, dir: side };
 }
 
 export function updateBot(match, bot, dt) {
@@ -348,8 +535,8 @@ export function updateBot(match, bot, dt) {
     else want = strafeDir(ai);
     move = dist > 600 ? want : safeMove(world, bot, want);
   } else if (targetLower) {
-    // 目标在低处且没视野：朝目标走；同列时走到脚下平台边缘掉下去
-    move = wantGo ? dirX : edgeDir(world, bot);
+    // 目标在低处且没视野：站在高台上就直接走到最近的平台边缘掉下去；已经在地面就往目标走
+    move = edgeDir(world, bot) || dirX;
   } else {
     // 同层但被挡住：绕过去
     move = wantGo ? dirX : strafeDir(ai);
@@ -372,6 +559,58 @@ export function updateBot(match, bot, dt) {
   if (ai.flyT > 0) {
     if (bot.energy > 1) jet = true;
     else ai.flyT = 0;
+  }
+
+  // ---- 宗师身法：读取来袭弹道，主动闪避（跳跃 / 下蹲 / 翻滚 / 喷气变向）----
+  let roll = false;
+  let prone = false;
+  if (skill.dodge) {
+    ai.dodgeCd = Math.max(0, ai.dodgeCd - dt);
+    if (ai.dodgeT <= 0 && ai.dodgeCd <= 0 && !ai.assault) {
+      const pick = pickDodge(match, bot, target, world);
+      if (pick) {
+        ai.dodgeKind = pick.kind;
+        ai.dodgeDir = pick.dir;
+        ai.dodgeStarted = true;
+        ai.dodgeT = pick.kind === 'prone' ? 0.42 : pick.kind === 'roll' ? (pick.blast ? 0.34 : 0.30) : pick.kind === 'jet' ? (pick.blast ? 0.30 : 0.2) : pick.kind === 'leap' ? 0.4 : pick.kind === 'jump' ? 0.28 : 0.22;
+      }
+    }
+    if (ai.dodgeT > 0) {
+      const started = ai.dodgeStarted;
+      ai.dodgeStarted = false;
+      const dir = ai.dodgeDir;
+      if (ai.dodgeKind === 'jump' || ai.dodgeKind === 'leap') {
+        move = dir;
+        if (started && bot.onGround) jump = true;
+        jet = false;
+      } else if (ai.dodgeKind === 'jet') {
+        if (started && bot.onGround) jump = true;
+        move = dir;
+        jet = bot.energy > 1;
+      } else if (ai.dodgeKind === 'roll') {
+        if (started && bot.rollT <= 0 && bot.energy >= PHYS.ROLL_COST) {
+          move = dir;
+          jet = true; // jet=true 会让 jumpHeld 为真，配合方向触发翻滚
+          roll = true;
+        } else {
+          move = 0;
+          jet = false;
+        }
+      } else if (ai.dodgeKind === 'prone') {
+        prone = true;
+        move = 0;
+        jet = false;
+        jump = false;
+      } else {
+        move = dir;
+        jet = false;
+      }
+      ai.dodgeT = Math.max(0, ai.dodgeT - dt);
+      if (ai.dodgeT <= 0) {
+        ai.dodgeCd = ai.dodgeKind === 'roll' || ai.dodgeKind === 'jet' ? 0.3 : 0.1;
+        ai.dodgeStarted = false;
+      }
+    }
   }
 
   // 主 / 副武器切换：换弹或打空时贴脸切另一把；拿火箭筒贴脸时切副武器；副武器对枪时距离拉开切回主武器
@@ -417,8 +656,9 @@ export function updateBot(match, bot, dt) {
     }
   }
 
-  // 起跳保持 0.3 秒，保证跳到完整高度
-  if (bot.onGround && jump && ai.jumpHold <= 0) ai.jumpHold = 0.3;
+  // 起跳保持 0.3 秒，保证跳到完整高度；宗师闪避起跳只轻点一下（约 60px 高），快速落地保持机动
+  const dodgeHop = ai.dodgeT > 0 && ai.dodgeKind === 'jump';
+  if (bot.onGround && jump && ai.jumpHold <= 0) ai.jumpHold = dodgeHop ? 0.05 : 0.3;
   const jumpHeld = jet || ai.jumpHold > 0;
   if (ai.jumpHold > 0) ai.jumpHold -= dt;
 
@@ -429,9 +669,9 @@ export function updateBot(match, bot, dt) {
       right: move > 0,
       jumpHeld,
       jumpPressed: jump && bot.onGround,
-      roll: false, // 人机不翻滚：W + 方向 + 喷气会触发翻滚，破坏悬停/爬升精度
+      roll, // 平时不翻滚（W + 方向 + 喷气会触发翻滚，破坏悬停 / 爬升精度）；仅宗师闪避时使用
       crouch: false,
-      prone: false,
+      prone, // 仅宗师闪避偏上弹道时趴低
       jet,
     },
     dt,
