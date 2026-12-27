@@ -856,7 +856,8 @@ window.__game = {
         if (netSession) netSession.selectWeapon(i);
         return true;
       }
-      const ok = match && local ? selectWeapon(match, local, i) : false;
+      // 修改器换枪（仅单人面板调用）：存活时也立即更换并补满弹夹，同时保存为下次使用的武器
+      const ok = match && local ? selectWeapon(match, local, i, true) : false;
       if (ok) saveLoadout();
       return ok;
     },

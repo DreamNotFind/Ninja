@@ -64,9 +64,10 @@ export function swapSlot(match, p) {
   return switchSlot(match, p, p.slot === 'primary' ? 'secondary' : 'primary');
 }
 
-// 阵亡倒计时里换枪（由选枪面板点击调用；存活时无效）：按武器所属槽位替换，该槽位补满弹夹
-export function selectWeapon(match, p, index, roomOverride = false) {
-  if (!p || (p.alive && !roomOverride) || !p.slots) return false;
+// 阵亡倒计时里换枪（由选枪面板点击调用）；force=true 时存活也可立即更换（修改器 / 房主统一配置）
+// 按武器所属槽位替换并补满该槽位弹夹
+export function selectWeapon(match, p, index, force = false) {
+  if (!p || (p.alive && !force) || !p.slots) return false;
   if (!Number.isInteger(index) || index < 0 || index >= WEAPONS.length) return false;
   const w = WEAPONS[index];
   const slot = w.slot === 'secondary' ? 'secondary' : 'primary';
