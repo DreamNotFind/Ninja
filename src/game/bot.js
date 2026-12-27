@@ -613,17 +613,17 @@ export function updateBot(match, bot, dt) {
     }
   }
 
-  // 主 / 副武器切换：换弹或打空时贴脸切另一把；拿火箭筒贴脸时切副武器；副武器对枪时距离拉开切回主武器
+  // 主 / 副武器切换：拿火箭筒贴脸时切副武器；副武器对枪时距离拉开切回主武器。
+  // 换弹中或弹夹已空时不切枪：切枪会打断换弹，一旦把空槽留在背后就再也不会换弹了
   ai.swapCd -= dt;
-  if (ai.swapCd <= 0 && target.alive && bot.slots) {
+  const needReload = bot.reloadT > 0 || bot.ammo <= 0;
+  if (ai.swapCd <= 0 && target.alive && bot.slots && !needReload) {
     const other = bot.slot === 'primary' ? 'secondary' : 'primary';
     const os = bot.slots[other];
     const otherOk = os && WEAPONS[os.weapon] && os.ammo > 0;
-    const curEmpty = bot.reloadT > 0 || bot.ammo <= 0;
     let want = false;
     if (otherOk) {
-      if (curEmpty && hasLos && dist < 560) want = true;
-      else if (weapon.explode && hasLos && dist < 300) want = true;
+      if (weapon.explode && hasLos && dist < 300) want = true;
       else if (bot.slot === 'secondary' && hasLos && dist > 780 && bot.slots.primary.ammo > 0) want = true;
     }
     if (want && switchSlot(match, bot, other)) ai.swapCd = 1.1;

@@ -307,6 +307,9 @@ export function updateMatch(match, dt, localCtl, controls = null) {
       p.regenning = false;
     }
 
+    // 人机没有手动换弹键：打空后总是自行换弹（不受玩家“自动换弹”设置影响）
+    if (p.isBot && p.ammo <= 0 && p.reloadT <= 0) startReload(match, p);
+
     // 换弹中：不能开火，计时结束装满弹夹
     if (p.reloadT > 0) {
       p.reloadT -= dt;
