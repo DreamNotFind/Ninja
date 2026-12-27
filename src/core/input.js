@@ -105,7 +105,7 @@ export function saveBindings(b) {
 }
 
 // 叠在画面上的可点击 UI（菜单、阵亡选枪列表、左下角武器槽位按钮）：这些区域里的鼠标操作不算开火/喷气
-const UI_SELECTOR = '#menu, #death-picker, .weapon-slots, #mp, #home, #scoreboard, #editor, #banned, #chat, #host-panel, #lab, #lab-launch';
+const UI_SELECTOR = '#menu, #death-picker, .weapon-slots, #mp, #home, #scoreboard, #editor, #banned, #chat, #host-panel, #lab, #lab-launch, #login-gate';
 
 function inUi(target) {
   return !!(target && target.closest && target.closest(UI_SELECTOR));

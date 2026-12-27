@@ -18,6 +18,7 @@ import { createReadmeUI } from './ui/readme.js';
 import { installLabPanel } from './ui/labpanel.js';
 import { createChatUI } from './ui/chat.js';
 import { createHostPanel } from './ui/hostpanel.js';
+import { loginGate } from './ui/logingate.js';
 import { NetSession } from './net/session.js';
 import { VERSION, VERSION_LABEL } from './version.js';
 import * as mapstore from './ui/mapstore.js';
@@ -824,6 +825,7 @@ window.__game = {
   readme: readmeUI,
   chat: chatUI,
   host: hostPanel,
+  login: loginGate,
   version: VERSION_LABEL,
   get mapOpen() { return mapOpen; },
   get pickerOpen() { return pickerOpen; },

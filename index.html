@@ -3,12 +3,103 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.4.0</title>
+  <title>Ninja Arena · v1.5.0</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./src/styles.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 </head>
 <body>
+  <!-- 登录界面：进入主页前显示；可访客进入，或用邮箱密码 / 微信扫码 / 手机验证码登录 -->
+  <div id="login-gate" role="dialog" aria-modal="true" aria-labelledby="lg-heading">
+    <div class="lg-card">
+      <div class="lg-brand">
+        <span class="dot" aria-hidden="true"></span>
+        <h1>NINJA <b>ARENA</b></h1>
+      </div>
+      <p class="lg-sub" id="lg-heading">登录后可保存个人云存档，访客也能直接游玩。</p>
+      <p class="lg-env-note" id="lg-env-note" hidden>当前为本机 / 预览环境：账号登录仅在正式网站可用，可先以访客进入。</p>
+
+      <div class="lg-current" id="lg-current" hidden>
+        <span>当前账号：<b id="lg-current-name"></b></span>
+        <button type="button" id="lg-signout" class="lg-link">退出登录</button>
+      </div>
+
+      <div class="lg-tabs" id="lg-tabs" role="tablist" aria-label="登录方式">
+        <button type="button" class="lg-tab active" role="tab" id="lg-tab-password" aria-controls="lg-panel-password" aria-selected="true" data-tab="password">账号密码</button>
+        <button type="button" class="lg-tab" role="tab" id="lg-tab-wechat" aria-controls="lg-panel-wechat" aria-selected="false" tabindex="-1" data-tab="wechat">微信扫码</button>
+        <button type="button" class="lg-tab" role="tab" id="lg-tab-phone" aria-controls="lg-panel-phone" aria-selected="false" tabindex="-1" data-tab="phone">手机验证码</button>
+      </div>
+
+      <section class="lg-panel" id="lg-panel-password" role="tabpanel" aria-labelledby="lg-tab-password">
+        <form id="lg-password-form" novalidate autocomplete="on">
+          <div class="lg-switch" role="group" aria-label="登录或注册">
+            <button type="button" id="lg-mode-login" class="active" aria-pressed="true">登录</button>
+            <button type="button" id="lg-mode-signup" aria-pressed="false">注册新账号</button>
+          </div>
+          <label class="lg-field" for="lg-email">
+            <span>邮箱（作为登录用户名）</span>
+            <input id="lg-email" name="email" type="email" maxlength="120" autocomplete="username" placeholder="name@example.com" spellcheck="false" />
+          </label>
+          <label class="lg-field" for="lg-password">
+            <span>密码</span>
+            <input id="lg-password" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="输入密码" />
+          </label>
+          <div id="lg-code-row" hidden>
+            <p class="lg-signup-hint" id="lg-signup-hint">未注册的邮箱会创建新账号：填写邮箱、密码，再输入邮箱验证码完成注册。</p>
+            <div class="lg-field">
+              <label for="lg-email-code">邮箱验证码</label>
+              <div class="lg-code-line">
+                <input id="lg-email-code" name="code" inputmode="numeric" maxlength="8" autocomplete="one-time-code" placeholder="邮箱收到的验证码" />
+                <button type="button" id="lg-email-send" class="lg-mini">获取验证码</button>
+              </div>
+            </div>
+          </div>
+          <p class="lg-msg" id="lg-password-msg" role="alert"></p>
+          <button type="submit" id="lg-password-submit" class="lg-primary">登录</button>
+        </form>
+      </section>
+
+      <section class="lg-panel" id="lg-panel-wechat" role="tabpanel" aria-labelledby="lg-tab-wechat" hidden>
+        <div class="lg-wechat">
+          <svg class="lg-qr" viewBox="0 0 84 84" aria-hidden="true">
+            <rect x="4" y="4" width="24" height="24" rx="3" /><rect x="10" y="10" width="12" height="12" rx="1.5" class="fill" />
+            <rect x="56" y="4" width="24" height="24" rx="3" /><rect x="62" y="10" width="12" height="12" rx="1.5" class="fill" />
+            <rect x="4" y="56" width="24" height="24" rx="3" /><rect x="10" y="62" width="12" height="12" rx="1.5" class="fill" />
+            <path d="M36 6h6v6h-6zM46 6h6v12h-6zM36 18h10v6H36zM36 28h6v6h-6zM48 28h6v10h-6zM60 34h8v6h-8zM72 34h8v14h-8zM6 36h10v6H6zM18 36h8v12h-8zM6 48h6v4H6zM30 40h8v8h-8zM42 44h10v6H42zM56 48h8v8h-8zM72 54h6v8h-6zM34 58h6v8h-6zM44 62h6v16h-6zM54 66h6v6h-6zM64 70h8v8h-8zM74 68h6v10h-6zM34 72h6v6h-6z" class="fill" />
+          </svg>
+          <p>点击下方按钮进入微信授权页面，页面会显示二维码；用手机微信<b>扫一扫</b>即可登录，完成后自动返回游戏。</p>
+        </div>
+        <p class="lg-msg" id="lg-wechat-msg" role="alert"></p>
+        <button type="button" id="lg-wechat-btn" class="lg-primary">前往微信扫码登录</button>
+      </section>
+
+      <section class="lg-panel" id="lg-panel-phone" role="tabpanel" aria-labelledby="lg-tab-phone" hidden>
+        <form id="lg-phone-form" novalidate autocomplete="on">
+          <label class="lg-field" for="lg-phone">
+            <span>手机号</span>
+            <input id="lg-phone" name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="11 位手机号" />
+          </label>
+          <p class="lg-field-err" id="lg-phone-err" role="alert"></p>
+          <div class="lg-field">
+            <label for="lg-phone-code">短信验证码</label>
+            <div class="lg-code-line">
+              <input id="lg-phone-code" name="code" inputmode="numeric" maxlength="8" autocomplete="one-time-code" placeholder="短信验证码" />
+              <button type="button" id="lg-phone-send" class="lg-mini">获取验证码</button>
+            </div>
+          </div>
+          <p class="lg-msg" id="lg-phone-msg" role="alert"></p>
+          <button type="submit" id="lg-phone-submit" class="lg-primary">登录 / 注册</button>
+        </form>
+      </section>
+
+      <div class="lg-or"><span>或</span></div>
+      <button type="button" id="lg-guest" class="lg-guest">访客进入（暂不登录）</button>
+      <p class="lg-status" id="lg-status" role="status" aria-live="polite"></p>
+      <p class="lg-note">游客数据只保存在本机浏览器；登录账号由云服务身份认证提供，密码不会保存在游戏页面中。</p>
+    </div>
+  </div>
+
   <canvas id="game"></canvas>
   <div id="vignette"></div>
   <div id="damage-flash"></div>
@@ -23,22 +114,24 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.4.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.5.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
       <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
         <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
         <fieldset id="cs-fields">
           <button id="cs-close" style="float:right">关闭</button><h2>个人云存档</h2>
           <p>同步昵称、设置、键位、配枪、训练配置与自制地图。仅上传已在本机保存的内容。</p>
           <div id="cs-login">
-            <button id="cs-wechat">微信登录</button><br>
-            <input id="cs-phone" type="tel" maxlength="11" autocomplete="tel" placeholder="手机号" aria-label="手机号"><button id="cs-send">获取验证码</button><br>
-            <input id="cs-token" inputmode="numeric" autocomplete="one-time-code" placeholder="短信验证码" aria-label="短信验证码"><button id="cs-verify">登录 / 注册</button>
+            <p id="cs-guest-tip">当前为访客模式，登录后可保存和恢复个人云存档。</p>
+            <button id="cs-login-btn">登录 / 注册账号</button>
           </div>
-          <div hidden id="cs-actions"><button id="cs-save">保存到云端</button><button id="cs-load">恢复到本机</button><button id="cs-out">退出登录</button><p>退出后本机存档仍保留。请勿在共用设备上恢复私人存档。</p></div>
+          <div hidden id="cs-actions">
+            <p id="cs-account"></p>
+            <button id="cs-save">保存到云端</button><button id="cs-load">恢复到本机</button><button id="cs-out">退出登录</button>
+            <p>退出后本机存档仍保留。请勿在共用设备上恢复私人存档。</p>
+          </div>
           <p id="cs-status" role="status"></p>
         </fieldset>
       </dialog>
-      <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
       <script type="module" src="./src/cloud.js"></script>
 
       <label class="home-name" for="home-name">
@@ -368,7 +461,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.4.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.5.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
