@@ -178,7 +178,7 @@ function drawAurora(ctx, W, H, camera, time, th, k) {
     const step = 24;
     ctx.beginPath();
     for (let sx = -step; sx <= W + step; sx += step) {
-      const wx = sx - parallax;
+      const wx = sx + parallax;
       const y =
         top +
         Math.sin(wx * f1 + time * sp + b * 1.7) * H * 0.055 +
@@ -187,7 +187,7 @@ function drawAurora(ctx, W, H, camera, time, th, k) {
       else ctx.lineTo(sx, y);
     }
     for (let sx = W + step; sx >= -step; sx -= step) {
-      const wx = sx - parallax;
+      const wx = sx + parallax;
       const y =
         top +
         ribbonH +
@@ -239,8 +239,8 @@ function drawRidge(ctx, view, cam, o) {
   ctx.beginPath();
   ctx.moveTo(-step, H + 20);
   for (let sx = -step; sx <= W + step; sx += step) {
-    // 屏幕 x 减去镜头视差位移，得到"山脊坐标系"的 x
-    const wx = sx - cam.x * o.parX;
+    // 屏幕 x 加上镜头视差位移，得到"山脊坐标系"的 x：镜头右移时远山同向缓移（屏幕向左），与前景运动方向一致
+    const wx = sx + cam.x * o.parX;
     const wy = -cam.y * o.parY;
     const h =
       Math.sin(wx * o.f[0] + o.ph[0]) * 0.55 +
@@ -258,7 +258,7 @@ function drawRidge(ctx, view, cam, o) {
     ctx.save();
     ctx.beginPath();
     for (let sx = -step; sx <= W + step; sx += step) {
-      const wx = sx - cam.x * o.parX;
+      const wx = sx + cam.x * o.parX;
       const wy = -cam.y * o.parY;
       const h =
         Math.sin(wx * o.f[0] + o.ph[0]) * 0.55 +

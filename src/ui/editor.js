@@ -1969,6 +1969,9 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     const tk = TOOL_BY_KEY[e.code];
     if (tk) {
       e.preventDefault();
+      // 数字切换工具时清掉停留在侧栏按钮上的焦点，避免旧选中项留下焦点框
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae.blur && !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) ae.blur();
       setTool(tk);
       return;
     }
@@ -2218,7 +2221,10 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
 
   el.tools.addEventListener('click', (e) => {
     const b = e.target.closest('.ed-tool');
-    if (b) setTool(b.dataset.tool);
+    if (!b) return;
+    // 点完立即移除焦点，避免之后按数字切工具时旧按钮残留焦点框
+    if (b.blur) b.blur();
+    setTool(b.dataset.tool);
   });
   el.snap.addEventListener('change', () => {
     snapOn = el.snap.checked;
