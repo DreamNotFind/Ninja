@@ -1,5 +1,7 @@
 // 单人配置只保存在本机；多人对局使用独立的服务器规则。
 // F2 打开面板，可开关各项增益、拖滑杆调倍率、选主副武器、套用预设；数据保存在本地 localStorage。
+import { WEAPONS } from './weapons.js';
+
 export const LAB_DEFAULTS = Object.freeze({
   guard: false,   // 锁定生命：免受伤害与减速
   ammo: false,    // 无限弹药：双槽满弹，免换弹
@@ -11,6 +13,8 @@ export const LAB_DEFAULTS = Object.freeze({
   rate: 1,        // 射速倍率
   speed: 1,       // 移速倍率
   jump: 1,        // 跳跃初速倍率
+  botPrimary: -1, // 人机固定主武器下标；-1 表示每命随机
+  botSecondary: -1, // 人机固定副武器下标；-1 表示每命随机
 });
 
 const LAB_KEY = 'ninja.offline.lab.v1';
@@ -46,6 +50,10 @@ function loadLab() {
     for (const [id] of LAB_SWITCHES) if (s[id] === true) lab[id] = true;
     for (const [id, , min, max] of LAB_SLIDERS) {
       if (Number.isFinite(s[id]) && s[id] >= min && s[id] <= max) lab[id] = s[id];
+    }
+    for (const [id, slot] of [['botPrimary', 'primary'], ['botSecondary', 'secondary']]) {
+      const index = s[id];
+      if (Number.isInteger(index) && WEAPONS[index]?.slot === slot) lab[id] = index;
     }
   } catch {
     /* 忽略损坏的本地存储 */

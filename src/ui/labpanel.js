@@ -18,6 +18,7 @@ export function installLabPanel(game) {
   const switchesEl = $('lab-switches');
   const tuneEl = $('lab-tune');
   const presetsEl = $('lab-presets');
+  const botRow = $('lab-bot-row');
 
   if (!panel) return { open: () => false, close() {}, isOpen: () => false };
 
@@ -26,6 +27,23 @@ export function installLabPanel(game) {
     const opt = new Option(w.name, String(i));
     (w.slot === 'primary' ? main : side).add(opt);
   });
+
+  // 人机固定武器下拉：随机（默认）+ 对应槽位的武器
+  for (const [id, key, slot, randomName] of [
+    ['lab-bot-main', 'botPrimary', 'primary', '随机主武器'],
+    ['lab-bot-side', 'botSecondary', 'secondary', '随机副武器'],
+  ]) {
+    const el = $(id);
+    if (!el) continue;
+    el.add(new Option(randomName, '-1'));
+    WEAPONS.forEach((w, i) => {
+      if (w.slot === slot) el.add(new Option(w.name, String(i)));
+    });
+    el.onchange = () => {
+      lab[key] = Number(el.value);
+      sync();
+    };
+  }
 
   // 增益开关
   for (const [id, title, desc] of LAB_SWITCHES) {
@@ -52,13 +70,14 @@ export function installLabPanel(game) {
     tuneEl.appendChild(l);
   }
 
-  // 预设
+  // 预设：保留人机固定武器选择
   for (const [name, values] of LAB_PRESETS) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = name;
     b.onclick = () => {
-      Object.assign(lab, LAB_DEFAULTS, values);
+      const botPick = { botPrimary: lab.botPrimary, botSecondary: lab.botSecondary };
+      Object.assign(lab, LAB_DEFAULTS, values, botPick);
       sync();
     };
     presetsEl.appendChild(b);
@@ -73,6 +92,10 @@ export function installLabPanel(game) {
       r.style.setProperty('--pct', `${((lab[id] - min) * 100) / (max - min)}%`);
       $(`lab-v-${id}`).value = `${lab[id]}×`;
     }
+    const botMain = $('lab-bot-main');
+    const botSide = $('lab-bot-side');
+    if (botMain) botMain.value = String(lab.botPrimary ?? -1);
+    if (botSide) botSide.value = String(lab.botSecondary ?? -1);
     if (game.netMode) lab.target = false;
     const count = Object.keys(LAB_DEFAULTS).filter(k => lab[k] !== LAB_DEFAULTS[k]).length;
     const state = count ? `已启用 ${count} 项` : '原始参数';
@@ -94,6 +117,7 @@ export function installLabPanel(game) {
     if (online && (game.chat.isOpen() || game.host.isOpen() || game.pickerOpen)) return;
     lab = online ? { ...LAB_DEFAULTS, ...game.match.roomLab } : offline;
     $('lab-target').style.display = online ? 'none' : '';
+    if (botRow) botRow.style.display = online ? 'none' : '';
     $('lab-title').textContent = online ? '全员修改器' : '单人修改器';
     $('lab-note').textContent = online ? '影响所有玩家 · F2 取消' : '自动保存 · F2 收起';
     sync();
@@ -138,7 +162,8 @@ export function installLabPanel(game) {
 
   $('lab-reset').onclick = () => {
     if (game.netMode) main.value = side.value = '-1';
-    Object.assign(lab, LAB_DEFAULTS);
+    const botPick = { botPrimary: lab.botPrimary, botSecondary: lab.botSecondary };
+    Object.assign(lab, LAB_DEFAULTS, botPick);
     sync();
   };
   $('lab-close').onclick = close;

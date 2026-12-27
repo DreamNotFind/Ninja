@@ -89,7 +89,21 @@ export function createMatch(world, opts = {}) {
   applyLabToHero(hero); // 单人修改器：把训练参数挂到主角上（联机玩家 / 人机不带 lab）
   match.local = hero;
   match.bot = bot;
+  applyBotFixedLoadout(match, bot);
   return match;
+}
+
+// 单人修改器「人机固定武器」：把 -1 以外的槽位强制换成面板选定的武器（联机人机没有 lab，不受影响）
+function applyBotFixedLoadout(match, bot) {
+  const lab = match.local && match.local.lab;
+  if (!lab || !bot || !bot.slots) return;
+  for (const slot of ['primary', 'secondary']) {
+    const index = slot === 'primary' ? lab.botPrimary : lab.botSecondary;
+    if (!Number.isInteger(index) || index < 0) continue;
+    const w = WEAPONS[index];
+    if (!w || w.slot !== slot) continue;
+    if (bot.slots[slot].weapon !== index) selectWeapon(match, bot, index, true);
+  }
 }
 
 // 联机对局（空场）：服务器传 headless=true 做权威模拟；客户端传 headless=false 作为渲染用对局容器，local 由快照设置
@@ -274,6 +288,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
 
   // ---- 人机 ----
   if (match.bot) {
+    applyBotFixedLoadout(match, match.bot);
     if (match.local && match.local.lab && match.local.lab.target) {
       // 固定人机：原地停留、停止射击，方便试枪
       const b = match.bot;
@@ -857,9 +872,11 @@ function respawnPlayer(match, p) {
   p.respawn = 0;
   p.regenning = false;
   p.hpRegenDelay = 0;
-  // 人机重生时随机换一把主武器 + 一把副武器；真人玩家应用阵亡期间选择的武器与存活时按 B 预约的待生效武器（当前槽位也保留）
-  if (p.isBot) randomizeBotLoadout(p);
-  else applyPendingLoadout(p);
+  // 人机重生时随机换一把主武器 + 一把副武器（单人修改器固定了某槽位时用固定武器）；真人玩家应用阵亡期间选择的武器与存活时按 B 预约的待生效武器（当前槽位也保留）
+  if (p.isBot) {
+    randomizeBotLoadout(p);
+    applyBotFixedLoadout(match, p);
+  } else applyPendingLoadout(p);
   refillSlots(p);
   p.reloadT = 0;
   p.nextFire = 0.25;

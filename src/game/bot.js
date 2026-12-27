@@ -8,6 +8,8 @@ import { WEAPONS } from './weapons.js';
 import { switchSlot } from './loadout.js';
 
 const RISE_PER_ENERGY = 14; // 喷气上升每点能量大约能升多少 px（实际约 17，取值留余量）
+const CLOSE_SWAP_DIST = 300; // 目标贴脸距离：任意主武器都会切副武器
+const FAR_SWAP_DIST = 780; // 目标拉开到该距离以外：副武器切回主武器
 const CRUISE_COST = 0.045; // 平飞巡航每 px 大约耗多少能量
 const MAX_BUDGET = 96; // 一次起飞最多攒到这么多能量就出发
 const ENERGY_LIMIT = 88; // 估算耗能超过它的起飞列直接不要（一罐能量不够）
@@ -613,20 +615,18 @@ export function updateBot(match, bot, dt) {
     }
   }
 
-  // 主 / 副武器切换：拿火箭筒贴脸时切副武器；副武器对枪时距离拉开切回主武器。
+  // 主 / 副武器切换：任意主武器被贴脸时切副武器；副武器对枪时距离拉开切回主武器。
   // 换弹中或弹夹已空时不切枪：切枪会打断换弹，一旦把空槽留在背后就再也不会换弹了
   ai.swapCd -= dt;
   const needReload = bot.reloadT > 0 || bot.ammo <= 0;
   if (ai.swapCd <= 0 && target.alive && bot.slots && !needReload) {
-    const other = bot.slot === 'primary' ? 'secondary' : 'primary';
-    const os = bot.slots[other];
-    const otherOk = os && WEAPONS[os.weapon] && os.ammo > 0;
-    let want = false;
-    if (otherOk) {
-      if (weapon.explode && hasLos && dist < 300) want = true;
-      else if (bot.slot === 'secondary' && hasLos && dist > 780 && bot.slots.primary.ammo > 0) want = true;
+    if (bot.slot === 'primary') {
+      const sec = bot.slots.secondary;
+      const secOk = sec && WEAPONS[sec.weapon] && sec.ammo > 0;
+      if (secOk && hasLos && dist < CLOSE_SWAP_DIST && switchSlot(match, bot, 'secondary')) ai.swapCd = 1.1;
+    } else if (hasLos && dist > FAR_SWAP_DIST && bot.slots.primary.ammo > 0) {
+      if (switchSlot(match, bot, 'primary')) ai.swapCd = 1.1;
     }
-    if (want && switchSlot(match, bot, other)) ai.swapCd = 1.1;
   }
 
   // 开火：连发武器打点射（0.25~0.45s），然后歇 0.35~0.85s；单发武器按节奏点

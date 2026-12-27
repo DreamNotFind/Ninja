@@ -2414,6 +2414,8 @@ body:has(#lab[open]) #lab-launch { display: none; }
 #lab-tune input::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; margin-top: -4.5px; border-radius: 50%; background: #99fff2; box-shadow: 0 0 0 3px rgba(116, 255, 233, 0.11); }
 .lab-guns { margin-top: 15px; }
 .lab-guns label { flex: 1; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #b6c7e8; }
+.lab-bot-guns { margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(179, 203, 255, 0.16); }
+.lab-bot-guns label { color: #ffd194; }
 #lab select { min-width: 0; flex: 1; color: #eef3ff; border: 1px solid rgba(179, 203, 255, 0.2); border-radius: 8px; background: #141f3c; padding: 8px; }
 #lab footer { border-top: 1px solid rgba(205, 237, 255, 0.09); padding: 15px 24px; background: #080e20; }
 #lab-note { font-size: 12px; color: #9cb1cd; }
