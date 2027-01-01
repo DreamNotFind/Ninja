@@ -26,7 +26,7 @@ function getNoiseBuffer(ctx) {
 const T = (w, f0, f1, d, v, extra = {}) => ({ k: 't', w, f: [f0, f1], d, v, ...extra });
 const N = (ft, f0, f1, d, v, extra = {}) => ({ k: 'n', ft, ff: [f0, f1], d, v, ...extra });
 
-// 13 把武器的开火音色：口径、机械感、能量感各不相同
+// 14 把武器的开火音色：口径、机械感、能量感各不相同
 const SHOOT = {
   rifle: {
     layers: [
@@ -130,6 +130,17 @@ const SHOOT = {
       T('sine', 2600, 3300, 0.05, 0.05, { at: 0.045 }),
     ],
     trim: 1.15,
+  },
+  // 刀片刺网发射器：气动闷响 + 钢丝甩出的金属颤音
+  razornet: {
+    layers: [
+      T('sine', 190, 58, 0.17, 0.42),
+      N('bandpass', 850, 2600, 0.16, 0.28, { q: 1.1, a: 0.006 }),
+      T('sawtooth', 420, 150, 0.12, 0.15, { ft: 'lowpass', ff: [1900, 520], q: 0.9 }),
+      T('triangle', 1650, 980, 0.2, 0.09, { at: 0.03, ft: 'bandpass', ff: [2200, 1200], q: 2.4 }),
+      N('highpass', 4200, 6200, 0.22, 0.08, { q: 1.8, a: 0.03 }),
+    ],
+    trim: 1.1,
   },
 };
 

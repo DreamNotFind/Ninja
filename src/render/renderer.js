@@ -66,9 +66,10 @@ export class Renderer {
 
     drawLanterns(ctx, world, time);
 
-    // 子弹与地面火团画在地形之上、角色之下
+    // 子弹与地面火团 / 刀片刺网画在地形之上、角色之下
     drawBullets(ctx, match, time);
     drawFires(ctx, match, time);
+    drawNets(ctx, match, time);
 
     // 角色：先影子，再本体，最后血条/名字
     for (const p of match.players) {
@@ -386,6 +387,105 @@ function drawFires(ctx, match, time) {
   }
 }
 
+// 刀片刺网（刺网发射器落地铺开）：贴地的螺旋钢丝卷 + 绯红刀片刺 + 呼吸警示光晕；快熄灭时闪烁提示
+function drawNets(ctx, match, time) {
+  const nets = match.nets;
+  if (!nets || !nets.length) return;
+  for (const n of nets) {
+    const age = n.maxLife - n.life;
+    const pop = clamp(age / 0.16, 0, 1); // 落地展开
+    const fade = clamp(n.life / 0.45, 0, 1); // 熄灭前淡出
+    const a = Math.min(pop, fade);
+    if (a <= 0.01) continue;
+    const seed = (n.id || 0) * 1.9 + n.x * 0.011;
+    const r = (n.r || 34) * (0.55 + 0.45 * pop);
+    const blink = n.life < 1.2 ? 0.62 + 0.38 * Math.sin(time * 20 + seed) : 1;
+    const alpha = a * blink;
+    ctx.save();
+    ctx.translate(n.x, n.y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 贴地警示光晕（呼吸）
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.6 + 0.4 * Math.sin(time * 4.6 + seed);
+    const gg = ctx.createRadialGradient(0, -6, 0, 0, -6, r * 1.3);
+    gg.addColorStop(0, `rgba(255,96,120,${0.3 * alpha * pulse})`);
+    gg.addColorStop(0.55, `rgba(255,70,100,${0.12 * alpha})`);
+    gg.addColorStop(1, 'rgba(255,70,100,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.ellipse(0, -4, r * 1.3, r * 0.68, 0, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
+    // 贴地暗影
+    ctx.fillStyle = `rgba(6, 10, 22, ${0.55 * alpha})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0.5, r * 1.02, 5.6, 0, 0, TAU);
+    ctx.fill();
+
+    // 螺旋钢丝卷：一排重叠的倾斜线圈（先画深色描边再叠亮钢丝）
+    const loops = Math.max(3, Math.round((r * 2) / 11));
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = pass === 0 ? `rgba(40, 48, 72, ${0.95 * alpha})` : `rgba(210, 220, 238, ${alpha})`;
+      ctx.lineWidth = pass === 0 ? 3.6 : 1.7;
+      for (let i = 0; i < loops; i++) {
+        const cx = -r * 0.9 + ((i + 0.5) / loops) * r * 1.8;
+        ctx.beginPath();
+        ctx.ellipse(cx, -8.5, 6.4, 11.2 - (i % 2) * 1.2, 0.22, Math.PI * 0.62, Math.PI * 2.38);
+        ctx.stroke();
+      }
+    }
+
+    // 底部拉紧的钢丝与两端地钉
+    ctx.strokeStyle = `rgba(214, 222, 238, ${0.9 * alpha})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-r, -1.5);
+    ctx.lineTo(r, -1.5);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(126, 138, 164, ${alpha})`;
+    for (const sx of [-r * 0.94, r * 0.94]) {
+      ctx.beginPath();
+      ctx.arc(sx, -2, 2.4, 0, TAU);
+      ctx.fill();
+    }
+
+    // 刀片刺：线圈顶部的绯红菱形刀片，高光随时间闪烁
+    for (let i = 0; i < loops; i++) {
+      const cx = -r * 0.9 + ((i + 0.5) / loops) * r * 1.8;
+      const gy = -19.5 - (i % 2) * 1.2;
+      const gl = 0.5 + 0.5 * Math.sin(time * 7 + i * 1.9 + seed);
+      ctx.save();
+      ctx.translate(cx, gy);
+      ctx.rotate((i % 2 ? 0.5 : -0.5) + Math.sin(time * 2.2 + i + seed) * 0.12);
+      ctx.fillStyle = `rgba(255, 107, 129, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(3.4, 0);
+      ctx.lineTo(0, 5);
+      ctx.lineTo(-3.4, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 232, 236, ${0.9 * alpha})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.85 * gl * alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(1.4, -1);
+      ctx.lineTo(0, 1);
+      ctx.lineTo(-1.4, -1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+}
+
 function drawBullets(ctx, match, time = 0) {
   for (const b of match.bullets) {
     const kind = b.kind || 'bullet';
@@ -453,6 +553,52 @@ function drawBullets(ctx, match, time = 0) {
       ctx.fillStyle = '#fff1c4';
       ctx.beginPath();
       ctx.arc(b.x, b.y, 1.4 + 2.2 * t, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    if (kind === 'net') {
+      // 刺网弹：旋转的圆形刀盘 + 抖动的钢丝尾迹
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      const ang = Math.atan2(b.vy, b.vx);
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.6;
+      for (const s of [-3.5, 0, 3.5]) {
+        const wob = Math.sin(time * 34 + s * 2.1 + b.x * 0.05) * 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-4, s * 0.6);
+        ctx.quadraticCurveTo(-16, s + wob, -30, s * 0.4 - wob * 0.6);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.rotate(ang + time * 26);
+      // 三片弯刃
+      ctx.fillStyle = b.color;
+      for (let i = 0; i < 3; i++) {
+        ctx.rotate(TAU / 3);
+        ctx.beginPath();
+        ctx.moveTo(0, -2.2);
+        ctx.quadraticCurveTo(8.5, -9, 12.5, -1.5);
+        ctx.quadraticCurveTo(7.5, -4.2, 2.2, 0.8);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // 钢盘 + 轴心
+      ctx.fillStyle = '#2b3247';
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#d7deea';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.7, 0, TAU);
       ctx.fill();
       ctx.restore();
       continue;

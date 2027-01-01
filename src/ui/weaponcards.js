@@ -24,6 +24,7 @@ export function weaponKind(w) {
 // 阵亡选枪卡片上的两行小字
 export function cardMeta(w) {
   if (w.explode) return `直击 ${w.damage} · 爆风 ${w.explode.damage}`;
+  if (w.net) return `直击 ${w.damage} · 刺网 ${w.net.damage}/${w.net.tick}s`;
   const dmg = w.pellets > 1 ? `${w.damage}×${w.pellets}` : `${w.damage}`;
   return `伤害 ${dmg} · 弹夹 ${w.mag}`;
 }
@@ -36,13 +37,15 @@ export function weaponStatRows(w) {
   const rows = [
     {
       label: '伤害',
-      value: w.explode ? `直击 ${w.damage}` : w.pellets > 1 ? `${w.damage} × ${w.pellets}` : String(w.damage),
+      value: w.explode ? `直击 ${w.damage}` : w.net ? `直击 ${w.damage}` : w.pellets > 1 ? `${w.damage} × ${w.pellets}` : String(w.damage),
       hint:
         w.explode
           ? `火箭弹直接命中造成 ${w.damage}，随后爆炸还有爆风伤害`
-          : w.pellets > 1
-            ? `单颗弹丸 ${w.damage}，${w.pellets} 颗全中 ${w.damage * w.pellets}`
-            : '每次命中扣除的生命',
+          : w.net
+            ? `刺网弹直接命中敌人造成 ${w.damage}（不铺网）；打在地面上才铺开刺网`
+            : w.pellets > 1
+              ? `单颗弹丸 ${w.damage}，${w.pellets} 颗全中 ${w.damage * w.pellets}`
+              : '每次命中扣除的生命',
     },
     { label: '射速', value: `${Math.round(rpm)} 发/分`, hint: `两发间隔 ${w.interval} 秒，${w.auto ? '按住连发' : '每次点击一发'}` },
     {
@@ -54,9 +57,18 @@ export function weaponStatRows(w) {
     {
       label: '理论 DPS',
       value: (w.explode ? burst : direct).toFixed(1),
-      hint: w.explode ? '直击 + 爆心爆风全中的每秒伤害（未计换弹）' : '全部命中时每秒伤害（未计换弹）',
+      hint: w.explode ? '直击 + 爆心爆风全中的每秒伤害（未计换弹）' : w.net ? '直击命中的每秒伤害（未计刺网持续割伤与换弹）' : '全部命中时每秒伤害（未计换弹）',
     },
   ];
+
+  if (w.net) {
+    rows.push({
+      label: '刺网',
+      value: `${w.net.damage} 点 / ${w.net.tick}s · ${w.net.life}s`,
+      hint: `刺网弹落在地面铺开 ${w.net.life} 秒（半径 ${w.net.radius}、高 ${w.net.height}）：踩中立刻割 ${w.net.damage} 点，持续停留每 ${w.net.tick} 秒再割 ${w.net.damage} 点（一张网站满共 ${w.net.damage * Math.round(w.net.life / w.net.tick)} 点）；不同刺网各自结算，相邻刺网落地会合并刷新；自己踩到也会受伤`,
+      hot: true,
+    });
+  }
 
   if (w.explode) {
     rows.push({

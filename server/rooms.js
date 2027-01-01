@@ -7,7 +7,7 @@ import { LAB_DEFAULTS, LAB_SLIDERS, LAB_SWITCHES } from '../src/game/lab.js';
 import { WEAPONS } from '../src/game/weapons.js';
 import { assignPlayerTheme, normalizeMode, GAME_MODES, MIN_ROOM_PLAYERS, MAX_ROOM_PLAYERS } from '../src/game/themes.js';
 import {
-  packPlayer, packBullet, packFire, INPUT_STEP, SNAPSHOT_EVERY, SLOT_CMD, slotCmdFromKeys,
+  packPlayer, packBullet, packFire, packNet, INPUT_STEP, SNAPSHOT_EVERY, SLOT_CMD, slotCmdFromKeys,
 } from '../src/game/netcode.js';
 import { createAntiCheat, normalizeIp, normalizeCid } from './anticheat.js';
 
@@ -180,6 +180,7 @@ export function createHub(opts = {}) {
       p: match.players.map(packPlayer),
       b: match.bullets.map(packBullet),
       f: (match.fires || []).map(packFire),
+      n: (match.nets || []).map(packNet),
       ev: room.pendingEvents,
       pg: pings,
     };

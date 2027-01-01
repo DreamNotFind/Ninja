@@ -28,7 +28,8 @@ export const HP_REGEN_DELAY = 4.0; // 脱战多久后开始呼吸回血
 export const HP_REGEN_RATE = 9; // 每秒回血
 export const HIT_FLASH_TIME = 0.24; // 受击闪白持续时间（角色闪白 / 受伤红屏共用）
 
-// 喷火器灼烧地面留下的火团（小团火焰）：持续 2 秒，每 0.5 秒对站在其中的敌人造成 2 点伤害
+// 喷火器灼烧地面留下的火团（小团火焰）：持续 2 秒；所有火团对同一玩家的灼烧伤害共用 0.5 秒冷却
+// （不管踩到几团火，0.5 秒内只结算一次 2 点），进入瞬间先烧一次
 export const FIRE_LIFE = 2.0;
 export const FIRE_TICK = 0.5;
 export const FIRE_DAMAGE = 2;
@@ -37,6 +38,12 @@ export const FIRE_HEIGHT = 42; // 火焰灼烧区高度（从地面往上）：�
 const FIRE_MERGE_DX = 24; // 附近已有火团时刷新持续时间而不是叠加新火团
 const FIRE_MERGE_DY = 16;
 const MAX_FIRES = 48; // 单局最多同时存在的火团数
+
+// 刀片刺网（副武器「刀片刺网」落地铺开）：数值由武器 net 字段提供，这里只是默认与上限
+const NET_FALLBACK = { life: 5, tick: 0.5, damage: 5, radius: 34, height: 30 };
+const NET_MERGE_DX = 26; // 附近已有刺网时刷新持续时间而不是叠一张新网（避免同一处叠网双倍结算）
+const NET_MERGE_DY = 16;
+const MAX_NETS = 48; // 单局最多同时存在的刺网数
 
 // 准星命中标记的持续时间（秒）：普通命中 < 爆头 < 击杀
 const HIT_MARK_TIME = { hit: 0.2, head: 0.32, kill: 0.52 };
@@ -54,11 +61,14 @@ function baseMatch(world, opts = {}) {
     time: 0,
     players: [],
     bullets: [],
-    fires: [], // 地面火团（喷火器灼烧地面留下）：{ id, x, y, r, life, maxLife, hits, owner, team }
+    fires: [], // 地面火团（喷火器灼烧地面留下）：{ id, x, y, r, life, maxLife, owner, team }
+    nets: [], // 地面刀片刺网（刺网发射器落地铺开）：{ id, x, y, r, height, life, maxLife, dmg, tick, hits, owner, team }
+    fireNext: new Map(), // 玩家 id → 其下一次可被火焰灼烧结算的时间（所有火团共用）
     particles: [],
     nextId: 1,
     bulletSeq: 0, // 子弹唯一编号（联机快照里带 id，客户端据此在两次快照之间连续外推）
     fireSeq: 0, // 火团唯一编号（联机快照里带 id）
+    netSeq: 0, // 刺网唯一编号（联机快照里带 id）
     local: null, // 本地玩家（单机主角 / 联机客户端自己的角色；服务器权威模拟中为 null）
     bot: null,
     botSkill: getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL).id, // 人机实力档位（设置面板可改）
@@ -362,6 +372,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
   }
 
   updateFires(match, dt);
+  updateNets(match, dt);
   updateBullets(match, dt);
 
   // 视觉：喷气尾焰、飘字、冲击波、粒子（服务器权威模拟中 headless=true 时跳过）
@@ -386,6 +397,11 @@ export function updateCosmetic(match, dt) {
     for (let i = match.fires.length - 1; i >= 0; i--) {
       match.fires[i].life -= dt;
       if (match.fires[i].life <= 0) match.fires.splice(i, 1);
+    }
+    // 刺网寿命同样本地平滑衰减
+    for (let i = match.nets.length - 1; i >= 0; i--) {
+      match.nets[i].life -= dt;
+      if (match.nets[i].life <= 0) match.nets.splice(i, 1);
     }
   }
 
@@ -464,6 +480,7 @@ function tryFire(match, p) {
       explode: w.explode || null,
       heal: w.heal || 0,
       slow: w.slow || null,
+      net: w.net || null,
     });
   }
 
@@ -542,6 +559,14 @@ function updateBullets(match, dt) {
           if (owner) spawnGroundFire(match, sHit.x, sHit.y, owner);
         }
         spawnSparks(match, sHit.x, sHit.y, b.color, 2, Math.atan2(-b.vy, -b.vx), 120, 0.9);
+      } else if (b.kind === 'net') {
+        // 刀片刺网弹落在朝上的地面/平台上：铺开一张刺网（墙面/天花板只溅火花）
+        if (isGroundSurface(solids, sHit.x, sHit.y)) {
+          const owner = match.players.find((p) => p.id === b.owner);
+          if (owner) spawnGroundNet(match, sHit.x, sHit.y, owner, b.net);
+        }
+        spawnSparks(match, sHit.x, sHit.y, '#ffd0d8', 7, Math.atan2(-b.vy, -b.vx), 240, 1.0);
+        spawnSparks(match, sHit.x, sHit.y, b.color, 5, Math.atan2(-b.vy, -b.vx), 170, 0.9);
       } else {
         spawnSparks(match, sHit.x, sHit.y, b.color, 4, Math.atan2(-b.vy, -b.vx), 160, 0.9);
       }
@@ -591,7 +616,6 @@ function spawnGroundFire(match, x, y, owner) {
     r: FIRE_RADIUS,
     life: FIRE_LIFE,
     maxLife: FIRE_LIFE,
-    hits: new Map(), // 玩家 id → 该玩家下一次可被本火团结算灼烧的时间（进入瞬间先烧一次，之后每 0.5 秒一次）
     owner: owner.id,
     team: match.mode === 'teams' ? owner.team : null,
   };
@@ -600,32 +624,107 @@ function spawnGroundFire(match, x, y, owner) {
   return fire;
 }
 
-// 推进所有火团：角色的碰撞盒与火焰柱（水平 r + 半身宽、竖直从地面往上 FIRE_HEIGHT）有重叠即算接触，
-// 接触瞬间立刻造成一次 2 点灼烧，持续停留每 0.5 秒再受 2 点（同一火团对同一人 0.5 秒内只结算一次）；
-// 自己的火焰同样会烧到自己，组队模式只是不伤队友；生命耗尽后熄灭
+// 角色碰撞盒 [p.y - p.height, p.y] 与贴地伤害区 [piece.y - height, piece.y + 4] 是否重叠（水平按 r + 半身宽）
+function inFloorHazard(p, piece, height) {
+  if (Math.abs(p.x - piece.x) > piece.r + p.width * 0.5) return false;
+  if (p.y < piece.y - height || p.y - p.height > piece.y + 4) return false;
+  return true;
+}
+
+// 组队模式只保护队友；火团 / 刺网的主人自己不算队友，会被自己的火焰或刺网伤到
+function floorHazardHitsTeam(match, piece, p) {
+  return !(match.mode === 'teams' && piece.team != null && p.team === piece.team && p.id !== piece.owner);
+}
+
+// 推进所有火团：角色碰到任意一团火（火焰柱从地面往上 FIRE_HEIGHT 高）就受灼烧，
+// 但所有火团对同一玩家共用 0.5 秒冷却——不管同时踩着几团火，0.5 秒内只结算一次 2 点；
+// 碰到瞬间立刻结算一次，持续停留每 0.5 秒一次
 function updateFires(match, dt) {
   const fires = match.fires;
   for (let i = fires.length - 1; i >= 0; i--) {
-    const f = fires[i];
-    f.life -= dt;
-    if (f.life <= 0) {
-      fires.splice(i, 1);
+    fires[i].life -= dt;
+    if (fires[i].life <= 0) fires.splice(i, 1);
+  }
+  if (!fires.length) return;
+  if (!match.fireNext) match.fireNext = new Map();
+  const now = match.time;
+  for (const p of match.players) {
+    if (!p.alive) continue;
+    let src = null;
+    for (const f of fires) {
+      if (!floorHazardHitsTeam(match, f, p)) continue;
+      if (!inFloorHazard(p, f, FIRE_HEIGHT)) continue;
+      src = f;
+      break;
+    }
+    if (!src) continue;
+    const next = match.fireNext.get(p.id);
+    if (next !== undefined && now < next) continue;
+    match.fireNext.set(p.id, now + FIRE_TICK);
+    damagePlayer(match, p, FIRE_DAMAGE, src.owner, 0, 0, {
+      fire: true,
+      x: p.x,
+      y: p.y - p.height * 0.5,
+    });
+  }
+}
+
+// ---------- 地面刀片刺网（刺网发射器） ----------
+
+// 在地面 (x, y) 铺开 / 刷新一张刀片刺网：附近已有刺网只刷新持续时间（避免两发叠在同一处双倍结算）
+function spawnGroundNet(match, x, y, owner, cfg) {
+  const c = cfg || NET_FALLBACK;
+  const life = c.life || NET_FALLBACK.life;
+  if (!match.nets) match.nets = [];
+  for (const n of match.nets) {
+    if (Math.abs(n.x - x) <= NET_MERGE_DX && Math.abs(n.y - y) <= NET_MERGE_DY) {
+      n.life = life;
+      n.maxLife = life;
+      return n;
+    }
+  }
+  const net = {
+    id: ++match.netSeq,
+    x,
+    y,
+    r: c.radius || NET_FALLBACK.radius,
+    height: c.height || NET_FALLBACK.height,
+    life,
+    maxLife: life,
+    dmg: c.damage || NET_FALLBACK.damage,
+    tick: c.tick || NET_FALLBACK.tick,
+    hits: new Map(), // 玩家 id → 该玩家下一次可被本张刺网结算的时间（接触瞬间先割一次，之后每 tick 秒一次）
+    owner: owner.id,
+    team: match.mode === 'teams' ? owner.team : null,
+  };
+  match.nets.push(net);
+  if (match.nets.length > MAX_NETS) match.nets.shift();
+  return net;
+}
+
+// 推进所有刺网：寿命到期移除；同一张刺网对同一玩家每 0.5 秒结算一次 5 点（首次接触立刻结算），
+// 不同刺网各自独立结算；自己的刺网也会割到自己，组队模式不伤队友
+function updateNets(match, dt) {
+  const nets = match.nets;
+  if (!nets || !nets.length) return;
+  for (let i = nets.length - 1; i >= 0; i--) {
+    const n = nets[i];
+    n.life -= dt;
+    if (n.life <= 0) {
+      nets.splice(i, 1);
       continue;
     }
-    if (!f.hits) f.hits = new Map();
+    if (!n.hits) n.hits = new Map();
     const now = match.time;
     for (const p of match.players) {
       if (!p.alive) continue;
-      // 组队模式只保护队友；火团主人自己不算队友，会被自己的火烧到
-      if (match.mode === 'teams' && f.team != null && p.team === f.team && p.id !== f.owner) continue;
-      if (Math.abs(p.x - f.x) > f.r + p.width * 0.5) continue;
-      // 角色碰撞盒 [p.y - p.height, p.y] 与火焰柱 [f.y - FIRE_HEIGHT, f.y + 4] 的重叠判定
-      if (p.y < f.y - FIRE_HEIGHT || p.y - p.height > f.y + 4) continue;
-      const next = f.hits.get(p.id);
+      if (!floorHazardHitsTeam(match, n, p)) continue;
+      if (!inFloorHazard(p, n, n.height || NET_FALLBACK.height)) continue;
+      const next = n.hits.get(p.id);
       if (next !== undefined && now < next) continue;
-      f.hits.set(p.id, now + FIRE_TICK);
-      damagePlayer(match, p, FIRE_DAMAGE, f.owner, 0, 0, {
-        fire: true,
+      n.hits.set(p.id, now + (n.tick || NET_FALLBACK.tick));
+      damagePlayer(match, p, n.dmg || NET_FALLBACK.damage, n.owner, 0, 0, {
+        net: true,
         x: p.x,
         y: p.y - p.height * 0.5,
       });
@@ -758,8 +857,12 @@ function damageVisuals(match, victim, dmg, ownerId, vx, vy, info = {}) {
   const hy = info.y ?? victim.y - victim.height * 0.6;
   const dirA = Math.atan2(-vy, -vx);
 
-  // 命中粒子 + 冲击波：爆头金色更大，普通红色；火焰灼烧用橙色火星
-  if (info.fire) {
+  // 命中粒子 + 冲击波：爆头金色更大，普通红色；火焰灼烧用橙色火星，刺网割伤用银白 + 绯红火花
+  if (info.net) {
+    spawnSparks(match, hx, hy, '#ffd0d8', 6, -Math.PI / 2, 240, 1.2);
+    spawnSparks(match, hx, hy, '#ff6b81', 5, -Math.PI / 2, 170, 1.0);
+    addEffect(match, { type: 'ring', x: hx, y: hy, color: '#ff8fa3', r0: 4, r1: 20, life: 0.18, width: 1.8 });
+  } else if (info.fire) {
     spawnSparks(match, hx, hy, '#ff9d3c', 5, -Math.PI / 2, 200, 1.0);
     spawnSparks(match, hx, hy, '#ffe1a1', 3, -Math.PI / 2, 140, 0.9);
   } else if (headshot) {
@@ -814,7 +917,7 @@ function killVisuals(match, victim, killer, headshot) {
 function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   if (!victim.alive) return;
 
-  const headshot = !!info.headshot && !info.fire;
+  const headshot = !!info.headshot && !info.fire && !info.net;
   const hx = info.x ?? victim.x;
   const hy = info.y ?? victim.y - victim.height * 0.6;
 
@@ -829,8 +932,8 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   victim.vx += (vx / sp) * 34 * (headshot ? 1.3 : 1); // 爆头击退更猛一点
 
   // 视觉：粒子 / 飘字 / 命中标记（服务器 headless 跳过）
-  damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy });
-  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, fire: !!info.fire, x: hx, y: hy, vx, vy });
+  damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy, fire: !!info.fire, net: !!info.net });
+  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, fire: !!info.fire, net: !!info.net, x: hx, y: hy, vx, vy });
 
   if (victim.hp <= 0) {
     victim.hp = 0;
@@ -872,6 +975,8 @@ export function playNetEvent(match, ev) {
       if (!victim) break;
       damageVisuals(match, victim, ev.dmg, ev.by, ev.vx || 0, ev.vy || 0, {
         headshot: !!ev.headshot,
+        fire: !!ev.fire,
+        net: !!ev.net,
         x: ev.x,
         y: ev.y,
       });
@@ -993,6 +1098,7 @@ function respawnPlayer(match, p) {
   p.flameT = 0;
   p.recoil = 0;
   p.hitFlash = 0;
+  if (match.fireNext) match.fireNext.delete(p.id); // 重生后重新计算火焰灼烧冷却
   if (p.ai) {
     p.ai.aggroT = getBotSkill(match.botSkill).aggro;
     p.ai.jumpHold = 0;

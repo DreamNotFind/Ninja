@@ -1,7 +1,7 @@
-// 枪械模型绘制：13 把枪各自独立的程序化造型（无贴图）
+// 枪械模型绘制：14 把枪各自独立的程序化造型（无贴图）
 // 本地坐标：握把为原点，+x 沿瞄准方向，+y 向下；与 weapons.js 的 muzzle / muzzleY 对应
 // 换弹动画：drawGun 接收 opts.reloadK（0..1 换弹进度，未换弹不传）。整枪先下沉前倾，再按枪型做
-// 弹匣 / 弹箱 / 电池 / 弹头 / 燃料罐 / 能量瓶 / 冰罐的取出与装入；霰弹枪拉护木、左轮转转轮。假手动作在 stickman.js。
+// 弹匣 / 弹箱 / 电池 / 弹头 / 燃料罐 / 能量瓶 / 冰罐 / 网罐的取出与装入；霰弹枪拉护木、左轮转转轮。假手动作在 stickman.js。
 import { TAU } from '../core/math.js';
 import { WEAPONS } from '../game/weapons.js';
 
@@ -472,6 +472,7 @@ const FLASH = {
   pulse: { r: 8.5, spikes: 5, rgb: '196, 181, 253', glow: '150, 120, 255' },
   leech: { r: 9.5, spikes: 6, mode: 'halo', rgb: '125, 255, 168', glow: '80, 230, 140' },
   cryo: { r: 11.5, spikes: 8, mode: 'frost', rgb: '170, 236, 255', glow: '110, 200, 255' },
+  razornet: { r: 12.5, spikes: 7, mode: 'net', rgb: '255, 130, 150', glow: '255, 90, 120' },
 };
 
 function drawMuzzleFlash(ctx, id, k) {
@@ -608,6 +609,22 @@ function drawMuzzleFlash(ctx, id, k) {
       ctx.arc(fx + dx * k, fy + dy * k, 1.6 * k, 0, TAU);
       ctx.fill();
     }
+  } else if (f.mode === 'net') {
+    // 刺网发射器：三向甩出的钢丝束 + 红色扩散环
+    star(f.spikes, 0.34, `rgba(${rgb}, ${0.9 * k})`);
+    ctx.strokeStyle = `rgba(236, 242, 252, ${0.85 * k})`;
+    ctx.lineWidth = 1.7;
+    for (const a of [-0.55, 0, 0.55]) {
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + Math.cos(a) * 25 * k, fy + Math.sin(a) * 25 * k);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = `rgba(${rgb}, ${0.8 * k})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(fx + 2, fy, r * 0.95 * k, 0, TAU);
+    ctx.stroke();
   } else {
     // 星芒
     star(f.spikes, 0.36, `rgba(${rgb}, ${0.92 * k})`);
@@ -1530,6 +1547,161 @@ function drawCryo(ctx, pal, k) {
   ctx.fill();
 }
 
+// ---------- 刀片刺网发射器：后置钢丝网罐 + 散热护套 + 三爪喇叭口 ----------
+function drawNetlauncher(ctx, pal, k) {
+  const { gunBody: body, gunEdge: edge, gunAccent: acc } = pal;
+  const wire = '#d7deea';
+  // 后置网罐（换弹时整罐向后方抽出、新罐推入）
+  ctx.save();
+  if (applyPartPose(ctx, slidePose(k, -12, 0, -0.1, 0.38, 0.48, 0.8), -8.8, -1.4)) {
+    const baseA = ctx.globalAlpha;
+    ctx.fillStyle = body;
+    rr(ctx, -15.4, -8, 13.2, 13.2, 4.4);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1;
+    rr(ctx, -15.4, -8, 13.2, 13.2, 4.4);
+    ctx.stroke();
+    // 缠绕的钢丝圈
+    ctx.strokeStyle = wire;
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 3; i++) {
+      const x = -13.6 + i * 3.6;
+      ctx.beginPath();
+      ctx.moveTo(x, -6.6);
+      ctx.quadraticCurveTo(x + 1.8, -1.4, x, 3.8);
+      ctx.stroke();
+    }
+    // 卷轴轴心
+    ctx.fillStyle = edge;
+    ctx.beginPath();
+    ctx.arc(-8.8, -1.4, 2.1, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = acc;
+    ctx.globalAlpha = baseA * 0.9;
+    ctx.beginPath();
+    ctx.arc(-8.8, -1.4, 1, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = baseA;
+    // 罐顶卡扣
+    ctx.fillStyle = body;
+    rr(ctx, -11.6, -9.8, 5.4, 2.6, 1.2);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    rr(ctx, -11.6, -9.8, 5.4, 2.6, 1.2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // 机匣
+  ctx.fillStyle = body;
+  rr(ctx, -5.6, -5, 20, 8.6, 2.4);
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1;
+  rr(ctx, -5.6, -5, 20, 8.6, 2.4);
+  ctx.stroke();
+  // 机匣侧面绯红导线槽
+  ctx.fillStyle = acc;
+  rr(ctx, -3.2, -3.4, 12, 1.7, 0.85);
+  ctx.fill();
+  // 顶部瞄准具
+  ctx.fillStyle = edge;
+  rr(ctx, -2.4, -7.8, 9.8, 3, 1.2);
+  ctx.fill();
+  ctx.fillStyle = acc;
+  rr(ctx, 4.6, -7, 1.8, 1.4, 0.6);
+  ctx.fill();
+  // 枪管护套 + 散热孔
+  ctx.fillStyle = body;
+  rr(ctx, 13, -4.4, 13.4, 6.8, 2);
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1;
+  rr(ctx, 13, -4.4, 13.4, 6.8, 2);
+  ctx.stroke();
+  ctx.fillStyle = edge;
+  for (let i = 0; i < 3; i++) {
+    rr(ctx, 15.8 + i * 3.2, -2.8, 1.8, 3.6, 0.9);
+    ctx.fill();
+  }
+  // 枪口三爪（张开的喇叭口）
+  ctx.fillStyle = body;
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(25.2, -4.4);
+  ctx.lineTo(31, -6.6);
+  ctx.lineTo(31, -5.2);
+  ctx.lineTo(26, -2.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(25.2, 2.4);
+  ctx.lineTo(31, 4.6);
+  ctx.lineTo(31, 3.2);
+  ctx.lineTo(26, 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 中央吐网口（露出绯红网芯）
+  ctx.fillStyle = '#0b1022';
+  ctx.beginPath();
+  ctx.ellipse(28.2, -1, 2.6, 2.2, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = acc;
+  ctx.beginPath();
+  ctx.arc(28.4, -1, 1.1, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = wire;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(26.4, -3.4);
+  ctx.lineTo(31, -1.2);
+  ctx.moveTo(26.4, 1.4);
+  ctx.lineTo(31, -0.8);
+  ctx.stroke();
+  // 前握把
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(16, 2.2);
+  ctx.lineTo(20.4, 2.2);
+  ctx.lineTo(18.4, 8.6);
+  ctx.lineTo(14.8, 8.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = acc;
+  rr(ctx, 15.6, 5.2, 5, 1.4, 0.7);
+  ctx.fill();
+  // 握把
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-5.6, 3.8);
+  ctx.lineTo(0.4, 3.8);
+  ctx.lineTo(-2.8, 12.4);
+  ctx.lineTo(-7.8, 11.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // 扳机护圈
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0.8, 4.6);
+  ctx.lineTo(4.6, 4.6);
+  ctx.quadraticCurveTo(4.8, 7.6, 1.4, 7.6);
+  ctx.stroke();
+  // 点缀
+  ctx.fillStyle = acc;
+  rr(ctx, -3.4, -0.6, 7.6, 1.6, 0.8);
+  ctx.fill();
+}
+
 /**
  * 画一把枪（ctx 需已平移到握把并旋转到瞄准方向）。
  * opts: { flashK: 0..1 枪口火光强度, time, reloadK: 0..1 换弹进度（不传 / null 表示没在换弹） }
@@ -1561,6 +1733,7 @@ export function drawGun(ctx, id, pal, opts = {}) {
     case 'pulse': drawPulse(ctx, pal, k); break;
     case 'leech': drawLeech(ctx, pal, k); break;
     case 'cryo': drawCryo(ctx, pal, k); break;
+    case 'razornet': drawNetlauncher(ctx, pal, k); break;
     case 'sniper': drawSniper(ctx, pal, k); break;
     case 'rifle':
     default:
@@ -1585,6 +1758,7 @@ const BOUNDS = {
   pulse: { x0: -8.2, x1: 25.8, y0: -8.2, y1: 14.8 },
   leech: { x0: -8.2, x1: 27.6, y0: -9.6, y1: 12.6 },
   cryo: { x0: -14.8, x1: 30.8, y0: -9.0, y1: 12.6 },
+  razornet: { x0: -16.6, x1: 31.4, y0: -9.9, y1: 12.9 },
 };
 
 // 枪械配色兜底：菜单 / 武器库只传角色配色时，补齐枪身三色，避免渐变拿到 undefined

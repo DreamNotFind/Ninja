@@ -946,8 +946,8 @@ function playEventAudio(ev) {
       break;
     }
     case 'damage': {
-      // 火焰灼烧按秒跳伤，不重复播命中确认音（自身被烧仍有受伤提示）
-      if (!ev.fire && ev.by === local.id && ev.target !== local.id) audio.play(ev.headshot ? 'headshot' : 'hit', { local: true });
+      // 火焰灼烧 / 刺网割伤按固定间隔跳伤，不重复播命中确认音（自身被烧被割仍有受伤提示）
+      if (!ev.fire && !ev.net && ev.by === local.id && ev.target !== local.id) audio.play(ev.headshot ? 'headshot' : 'hit', { local: true });
       if (ev.target === local.id) audio.play('hurt', { local: true });
       break;
     }
@@ -1073,7 +1073,7 @@ function updateNetPlay(dt) {
       playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
-        if (!ev.fire) {
+        if (!ev.fire && !ev.net) {
           if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
           if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
         }
@@ -1222,7 +1222,7 @@ startLoop({
       playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
-        if (!ev.fire) {
+        if (!ev.fire && !ev.net) {
           if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
           if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
         }

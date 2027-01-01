@@ -214,6 +214,38 @@ export function applyFires(match, list) {
   });
 }
 
+// 地面刀片刺网（刺网发射器）：位置固定，只需同步剩余寿命与半径
+export function packNet(n) {
+  return {
+    i: n.id || 0,
+    x: r1(n.x), y: r1(n.y), r: r1(n.r || 34),
+    l: r2(n.life), m: r2(n.maxLife || 5),
+    o: n.owner || 0, t: n.team || 0,
+  };
+}
+
+export function applyNets(match, list) {
+  const src = Array.isArray(list) ? list : [];
+  const prev = new Map();
+  for (const n of match.nets || []) {
+    if (n && n.id) prev.set(n.id, n);
+  }
+  match.nets = src.map((n) => {
+    const old = n.i ? prev.get(n.i) : null;
+    return {
+      id: n.i || 0,
+      x: n.x,
+      y: n.y,
+      r: n.r || 34,
+      life: n.l,
+      maxLife: n.m || n.l || 5,
+      owner: n.o || 0,
+      team: n.t || null,
+      ...(old && old.life <= n.l && old.life > n.l - 0.12 ? { life: old.life } : {}),
+    };
+  });
+}
+
 // 应用整帧快照：创建/更新/移除玩家与子弹，绑定本地玩家
 export function applySnapshot(match, snap, rosterMap, myId) {
   const list = Array.isArray(snap.p) ? snap.p : [];
@@ -250,6 +282,7 @@ export function applySnapshot(match, snap, rosterMap, myId) {
   }
   applyBullets(match, snap.b);
   applyFires(match, snap.f);
+  applyNets(match, snap.n);
   match.time = Number.isFinite(snap.tm) ? snap.tm : match.time;
   match.local = match.players.find((p) => p.id === myId) || null;
   return match.local;

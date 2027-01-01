@@ -7,7 +7,7 @@
 //   slot      'primary' 主武器（按 1 或点主槽切到）| 'secondary' 副武器（按 2 或点副槽切到）；按 Q 在两个槽位之间切换当前激活槽
 //   typeLabel 类型副标题（武器库卡片、悬停详情里的小标签，如「全自动步枪」）
 //   desc      一句话定位 / 特点说明（武器库与悬停详情显示）
-//   kind      弹道外观：'bullet' 普通曳光 | 'beam' 能量光束 | 'rocket' 火箭弹（带尾焰拖尾）| 'flame' 火焰 | 'cryo' 冰晶弹丸
+//   kind      弹道外观：'bullet' 普通曳光 | 'beam' 能量光束 | 'rocket' 火箭弹（带尾焰拖尾）| 'flame' 火焰 | 'cryo' 冰晶弹丸 | 'net' 刀片刺网弹
 //   auto      true 按住连发（每隔 interval 秒一发）| false 单发（每次点击打一发，带预输入缓冲，冷却中点击不丢）
 //   interval  两次开火的最小间隔（秒）；连发时即射速，UI 显示 60 / interval 发/分
 //   damage    单发 / 单颗弹丸命中躯干的伤害（多弹丸武器为每颗伤害；爆头再乘 headshot；爆炸弹另有爆风伤害见 explode）
@@ -28,6 +28,7 @@
 //   explode   { radius 爆风半径, damage 中心爆风伤害, min 边缘伤害, selfMult 自伤倍率, knock 爆风击退 }；爆风伤害在 min~damage 间按距离衰减
 //   heal      命中敌人时给自己回复的生命，不超过生命上限
 //   slow      { amount 减速比例, time 持续秒数 }；重复命中取更强效果并刷新时长
+//   net       { life 落地持续秒数, tick 结算间隔, damage 每次割伤, radius 半径, height 伤害区高度 }；弹丸命中朝上的地面时铺开一张刀片刺网
 export const WEAPONS = [
   // ==================== 主武器 ====================
   {
@@ -334,6 +335,31 @@ export const WEAPONS = [
     muzzleY: -0.8,
     color: '#8fe8ff',
     slow: { amount: 0.4, time: 1.5 },
+  },
+  {
+    id: 'razornet',
+    name: '刀片刺网',
+    short: '刺网',
+    slot: 'secondary',
+    typeLabel: '刀片刺网发射器',
+    desc: '射出高速刀片刺网：直击 22 伤害；落在地面铺开 5 秒，踩中立刻并每 0.5 秒受 5 点割伤（自己也会中招）',
+    kind: 'net',
+    auto: false,
+    interval: 0.85,
+    damage: 22,
+    headshot: 1.25,
+    pellets: 1,
+    spread: 0.012,
+    speed: 1500,
+    range: 1050,
+    knock: 70,
+    mag: 2,
+    reload: 2.5,
+    muzzle: 30,
+    muzzleY: -1,
+    color: '#ff6b81',
+    // 落地刺网：持续 5 秒，同一张网对同一人 0.5 秒结算一次 5 点（首次碰到立刻结算）；相邻刺网合并刷新
+    net: { life: 5, tick: 0.5, damage: 5, radius: 34, height: 30 },
   },
 ];
 
