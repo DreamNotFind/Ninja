@@ -1388,6 +1388,21 @@ body.in-home #home { display: flex; }
 }
 
 .home-menu { display: flex; flex-direction: column; gap: 12px; }
+.home-single { display: flex; flex-direction: column; gap: 7px; }
+.home-single-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 6px 0 76px;
+}
+.home-single-label {
+  font-size: 12px;
+  letter-spacing: 1.5px;
+  color: rgba(190, 204, 255, 0.58);
+  white-space: nowrap;
+}
+.home-seg .seg-btn { padding: 6px 12px; font-size: 12px; }
 .home-btn {
   display: flex;
   align-items: center;

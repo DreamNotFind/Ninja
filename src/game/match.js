@@ -1,5 +1,5 @@
 // 对局逻辑：玩家/人机的生命周期、开火、弹药与换弹、子弹飞行与命中、伤害、呼吸回血、死亡与重生
-// 纯逻辑无 DOM 依赖：单机模式（1 玩家 + 1 人机）与联机权威服务器共用同一套逻辑（服务器传入 controls: Map<playerId, ctl>）。
+// 纯逻辑无 DOM 依赖：单机模式（自由击杀：1 玩家 + 1 人机；红蓝组队：玩家 + 蓝队队友 vs 2 名红队人机）与联机权威服务器共用同一套逻辑（服务器传入 controls: Map<playerId, ctl>）。
 // 视觉层（粒子 / 飘字 / 冲击波 / 震屏）在服务端 headless 模式下跳过；联机客户端通过 playNetEvent + updateCosmetic 还原。
 import { clamp } from '../core/math.js';
 import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone, PHYS } from './player.js';
@@ -11,15 +11,17 @@ import {
   initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, applyPendingLoadout,
 } from './loadout.js';
 import { applyLabToHero } from './lab.js';
-import { paletteForTheme, TEAM_RED } from './themes.js';
+import { paletteForTheme, TEAM_RED, TEAM_BLUE } from './themes.js';
 
 // 主 / 副武器切换、阵亡选枪与存活时预约下次重生武器（实现见 loadout.js），main.js / 服务器从这里引用
 export { selectWeapon, queueWeaponSelect, switchSlot, swapSlot };
 
-// 角色配色：单机主角（红主题）与人机（琥珀主题）；联机由 themes.js 按玩家主题色生成
+// 角色配色：单机自由击杀主角（红主题）与人机（琥珀主题）；单人组队按蓝 / 红阵营色；联机由 themes.js 按玩家主题色生成
 const PALETTES = {
   hero: paletteForTheme(TEAM_RED),
   bot: paletteForTheme('#ffb347'),
+  blue: paletteForTheme(TEAM_BLUE),
+  red: paletteForTheme(TEAM_RED),
 };
 
 export const MAX_HP = 100;
@@ -76,7 +78,8 @@ function baseMatch(world, opts = {}) {
     fireSeq: 0, // 火团唯一编号（联机快照里带 id）
     netSeq: 0, // 刺网唯一编号（联机快照里带 id）
     local: null, // 本地玩家（单机主角 / 联机客户端自己的角色；服务器权威模拟中为 null）
-    bot: null,
+    bot: null, // 单机首个人机（兼容旧字段；组队模式还有队友与其它人机）
+    bots: [], // 单机全部人机（自由击杀 1 个；红蓝组队 3 个：1 蓝队队友 + 2 红队敌人）
     botSkill: getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL).id, // 人机实力档位（设置面板可改）
     mode: 'ffa', // 'ffa' 自由击杀 | 'teams' 红蓝组队
     net: false, // 是否联机对局（队伍免伤等规则）
@@ -93,32 +96,83 @@ function baseMatch(world, opts = {}) {
 
 // ---------- 创建对局 ----------
 
-// 单机对局：主角 + 1 个人机（保持原接口）
+// 单机组队出生点：从本队重生点池里取第一个尚未占用的点（池子不够时允许重叠）；池子为空则退回自由击杀重生点
+function pickTeamSpawn(world, team, used) {
+  const pool = (world.teamSpawns && world.teamSpawns[team]) || [];
+  const pts = pool.length ? pool : world.spawnPoints && world.spawnPoints.length ? world.spawnPoints : [world.spawn];
+  for (const pt of pts) {
+    const key = `${Math.round(pt.x)},${Math.round(pt.y)}`;
+    if (!used.has(key)) {
+      used.add(key);
+      return { x: pt.x, y: pt.y };
+    }
+  }
+  const pt = pts[0];
+  return { x: pt.x, y: pt.y };
+}
+
+// 单机对局：自由击杀 = 主角 + 1 个人机；红蓝组队 = 主角 + 1 名蓝队人机队友 vs 2 名红队人机（蓝左红右出生）
 export function createMatch(world, opts = {}) {
   const match = baseMatch(world, opts);
+  const teams = opts.mode === 'teams';
+  match.mode = teams ? 'teams' : 'ffa';
+  const used = new Set();
+  const at = (team, fallback) => (teams ? pickTeamSpawn(world, team, used) : fallback);
+
+  const heroAt = at('blue', world.spawn);
   const hero = spawnEntity(match, {
     name: opts.playerName || '你',
     isBot: false,
-    palette: PALETTES.hero,
-    x: world.spawn.x,
-    y: world.spawn.y,
+    palette: teams ? PALETTES.blue : PALETTES.hero,
+    team: teams ? 'blue' : null,
+    x: heroAt.x, // 组队模式：蓝队（左侧）出生
+    y: heroAt.y,
     primaryId: opts.primaryId, // 初始主武器 id（不传则默认步枪）
     secondaryId: opts.secondaryId, // 初始副武器 id（不传则默认手枪）
     slot: opts.slot, // 初始激活槽位 'primary' | 'secondary'
   });
-  const bot = spawnEntity(match, {
-    name: '人机·影',
-    isBot: true,
-    palette: PALETTES.bot,
-    x: world.botSpawn.x,
-    y: world.botSpawn.y,
-  });
-  bot.ai = createBotState(match.botSkill);
+
+  const bots = [];
+  if (teams) {
+    // 队友：蓝队人机，与主角一起从蓝队重生点出生
+    const allyAt = at('blue', world.spawn);
+    bots.push(spawnEntity(match, {
+      name: '队友·岚',
+      isBot: true,
+      palette: PALETTES.blue,
+      team: 'blue',
+      x: allyAt.x,
+      y: allyAt.y,
+    }));
+    // 敌人：2 名红队人机，从红队重生点（右侧）出生
+    for (const name of ['人机·影', '人机·刃']) {
+      const enemyAt = at('red', world.botSpawn);
+      bots.push(spawnEntity(match, {
+        name,
+        isBot: true,
+        palette: PALETTES.red,
+        team: 'red',
+        x: enemyAt.x,
+        y: enemyAt.y,
+      }));
+    }
+  } else {
+    bots.push(spawnEntity(match, {
+      name: '人机·影',
+      isBot: true,
+      palette: PALETTES.bot,
+      team: null,
+      x: world.botSpawn.x,
+      y: world.botSpawn.y,
+    }));
+  }
+  for (const b of bots) b.ai = createBotState(match.botSkill);
 
   applyLabToHero(hero); // 单人修改器：把训练参数挂到主角上（联机玩家 / 人机不带 lab）
   match.local = hero;
-  match.bot = bot;
-  applyBotFixedLoadout(match, bot);
+  match.bots = bots;
+  match.bot = bots[0] || null;
+  for (const b of bots) applyBotFixedLoadout(match, b);
   return match;
 }
 
@@ -209,7 +263,7 @@ function spawnEntity(match, o) {
     palette: o.palette,
     color: o.palette && o.palette.accent,
     colorId: null,
-    team: null,
+    team: o.team || null,
     hp: MAX_HP,
     maxHp: MAX_HP,
     alive: true,
@@ -318,15 +372,17 @@ export function updateMatch(match, dt, localCtl, controls = null) {
   }
 
   // ---- 人机 ----
-  if (match.bot) {
-    applyBotFixedLoadout(match, match.bot);
-    if (match.local && match.local.lab && match.local.lab.target) {
+  // 单机：自由击杀 1 个人机；红蓝组队 3 个人机（1 名蓝队队友 + 2 名红队敌人）
+  const bots = match.bots && match.bots.length ? match.bots : match.bot ? [match.bot] : [];
+  const freezeBots = !!(match.local && match.local.lab && match.local.lab.target);
+  for (const b of bots) {
+    applyBotFixedLoadout(match, b);
+    if (freezeBots) {
       // 固定人机：原地停留、停止射击，方便试枪
-      const b = match.bot;
       b.trigger = b.triggerPressed = b.jetting = false;
       b.fireBuffer = b.vx = b.vy = b.jetPower = 0;
     } else {
-      updateBot(match, match.bot, dt);
+      updateBot(match, b, dt);
     }
   }
 

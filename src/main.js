@@ -216,6 +216,8 @@ function savePlayerName(v) {
 const home = {
   el: document.getElementById('home'),
   play: document.getElementById('home-play'),
+  playHint: document.getElementById('home-play-hint'),
+  singleModes: document.getElementById('home-single-mode'),
   multi: document.getElementById('home-multi'),
   editor: document.getElementById('home-editor'),
   settings: document.getElementById('home-settings'),
@@ -225,6 +227,52 @@ const home = {
   mapName: document.getElementById('home-map-name'),
   mapChange: document.getElementById('home-map-change'),
 };
+
+// ---------- 单人模式（自由击杀 / 红蓝组队，本地持久化） ----------
+const SINGLE_MODE_KEY = 'ninja.singleMode.v1';
+const SINGLE_MODE_HINT = {
+  ffa: '与 1 个人机对战，使用当前地图立即开局',
+  teams: '你 + 1 名蓝队队友 vs 2 名红队人机 · 左蓝右红出生',
+};
+function loadSingleMode() {
+  try {
+    return localStorage.getItem(SINGLE_MODE_KEY) === 'teams' ? 'teams' : 'ffa';
+  } catch {
+    return 'ffa';
+  }
+}
+let singleMode = loadSingleMode();
+function syncSingleModeUI() {
+  if (home.singleModes) {
+    for (const b of home.singleModes.querySelectorAll('[data-single-mode]')) {
+      const on = b.dataset.singleMode === singleMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+  }
+  if (home.playHint) home.playHint.textContent = SINGLE_MODE_HINT[singleMode];
+}
+function setSingleMode(mode) {
+  const next = mode === 'teams' ? 'teams' : 'ffa';
+  if (next !== singleMode) {
+    singleMode = next;
+    try {
+      localStorage.setItem(SINGLE_MODE_KEY, singleMode);
+    } catch {
+      /* 忽略 */
+    }
+  }
+  syncSingleModeUI();
+  return singleMode;
+}
+if (home.singleModes) {
+  home.singleModes.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-single-mode]');
+    if (!b) return;
+    if (b.blur) b.blur();
+    setSingleMode(b.dataset.singleMode);
+  });
+}
 
 function getPlayerName() {
   return cleanPlayerName(home.name && home.name.value) || DEFAULT_NAME;
@@ -677,6 +725,7 @@ resize();
 // ---------- 主页 / 对局切换 ----------
 function syncHome() {
   if (home.mapName) home.mapName.textContent = mapstore.getCurrentName();
+  syncSingleModeUI();
 }
 
 function exitNetMode() {
@@ -756,6 +805,7 @@ function createSession(def) {
   world = createWorld(def);
   const saved = loadSavedLoadout(); // 沿用上次使用的主 / 副武器与槽位
   match = createMatch(world, {
+    mode: singleMode, // 自由击杀（1 人机）或红蓝组队（蓝队：主角 + 队友；红队：2 名人机）
     botSkill: settings.botSkill,
     primaryId: saved.primary,
     secondaryId: saved.secondary,
@@ -772,7 +822,8 @@ function createSession(def) {
   simTime = 0;
 }
 
-function startGame(def) {
+function startGame(def, gameMode) {
+  if (gameMode !== undefined) setSingleMode(gameMode);
   if (netMode || (netSession && netSession.state === 'playing')) {
     netSession.leaveGame();
     exitNetMode();
@@ -792,7 +843,7 @@ function startGame(def) {
   camera.snap(local);
   scoreboard.hide();
   if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
-  if (ui.hudTag) ui.hudTag.textContent = `单人训练 · ${world.name}`;
+  if (ui.hudTag) ui.hudTag.textContent = `单人训练 · ${modeName(match.mode)} · ${world.name}`;
   applySettings();
   audio.play('start', { local: true });
 }
@@ -899,6 +950,8 @@ window.__game = {
   audio,
   weapons: WEAPONS,
   startGame,
+  get singleMode() { return singleMode; },
+  setSingleMode,
   goHome,
   openEditor,
   net: netSession,

@@ -370,6 +370,29 @@ function pickDodge(match, bot, target, world) {
   return { kind, dir: side };
 }
 
+// 选目标：最近的存活敌人（组队模式同队不算敌人）；所有敌人阵亡时退回最近的敌人（让“目标已阵亡”分支自然停火）
+// 自由击杀单机只有主角一名敌人；多人 / 单机组队时人机也能在多目标之间切换（如队友被击倒后转打另一名敌人）
+function pickBotTarget(match, bot) {
+  let bestAlive = null;
+  let bestAliveD = Infinity;
+  let bestAny = null;
+  let bestAnyD = Infinity;
+  for (const p of match.players) {
+    if (p === bot) continue;
+    if (match.mode === 'teams' && bot.team && p.team === bot.team) continue;
+    const d = Math.hypot(p.x - bot.x, p.y - bot.y);
+    if (d < bestAnyD) {
+      bestAnyD = d;
+      bestAny = p;
+    }
+    if (p.alive && d < bestAliveD) {
+      bestAliveD = d;
+      bestAlive = p;
+    }
+  }
+  return bestAlive || bestAny || match.local;
+}
+
 export function updateBot(match, bot, dt) {
   const ai = bot.ai;
   if (!bot.alive) {
@@ -379,7 +402,7 @@ export function updateBot(match, bot, dt) {
   }
 
   const world = match.world;
-  const target = match.local;
+  const target = pickBotTarget(match, bot);
   const weapon = WEAPONS[bot.weapon];
 
   ai.strafeT -= dt;
