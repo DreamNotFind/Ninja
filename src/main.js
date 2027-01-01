@@ -19,6 +19,7 @@ import { installLabPanel } from './ui/labpanel.js';
 import { createChatUI } from './ui/chat.js';
 import { createHostPanel } from './ui/hostpanel.js';
 import { loginGate } from './ui/logingate.js';
+import { createAudio } from './audio.js';
 import { NetSession } from './net/session.js';
 import { VERSION, VERSION_LABEL } from './version.js';
 import * as mapstore from './ui/mapstore.js';
@@ -28,6 +29,7 @@ const ctx = canvas.getContext('2d', { alpha: false });
 
 const input = new Input(canvas, loadBindings());
 const renderer = new Renderer(canvas, ctx);
+const audio = createAudio();
 
 // ---------- 会话（每次开局重建，地图可切换） ----------
 let world = null;
@@ -124,7 +126,7 @@ function handleBanned(info) {
 
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
-const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal' };
+const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal', sound: true, volume: 0.7 };
 const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master', 'grandmaster'];
 const DEFAULT_HUD_TAG = `${VERSION_LABEL} · 单人 / 联机房间`;
 
@@ -142,6 +144,8 @@ function loadSettings() {
     out.followRate = clampNum(s.followRate, 4, 20, out.followRate);
     if (typeof s.autoReload === 'boolean') out.autoReload = s.autoReload;
     if (typeof s.vignette === 'boolean') out.vignette = s.vignette;
+    if (typeof s.sound === 'boolean') out.sound = s.sound;
+    out.volume = clampNum(s.volume, 0, 1, out.volume);
     if (BOT_SKILL_IDS.includes(s.botSkill)) out.botSkill = s.botSkill;
   } catch {
     /* 忽略损坏的本地存储 */
@@ -170,6 +174,8 @@ function applySettings() {
     match.botSkill = settings.botSkill;
   }
   vignetteEl.style.display = settings.vignette ? '' : 'none';
+  audio.setEnabled(settings.sound !== false);
+  audio.setVolume(settings.volume ?? 0.7);
 }
 
 // ---------- 玩家名称（主页输入，本地持久化；用于联机昵称与单机主角名字） ----------
@@ -346,7 +352,7 @@ netSession = new NetSession({
     else toast(msg);
   },
   onBanned: (info) => handleBanned(info),
-  onChat: (msg) => { if (netMode) chatUI.addMessage(msg); },
+  onChat: (msg) => { if (netMode) { chatUI.addMessage(msg); audio.play('chat'); } },
   onKicked: (reason) => {
     toast(reason);
     goHome();
@@ -633,6 +639,7 @@ function goHome() {
   mode = 'home';
   pickerOpen = false;
   setMapOpen(false);
+  audio.reset();
   document.body.classList.remove('in-editor', 'menu-open');
   document.body.classList.add('in-home');
   input.clearKeys();
@@ -653,6 +660,7 @@ function handleNetDisconnect(msg) {
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   mode = 'home';
   setMapOpen(false);
+  audio.reset();
   document.body.classList.remove('in-editor', 'menu-open');
   document.body.classList.add('in-home');
   input.clearKeys();
@@ -706,6 +714,7 @@ function startGame(def) {
   if (mpUI && mpUI.isOpen()) mpUI.closePanel();
   if (readmeUI.isOpen()) readmeUI.close();
   pickerOpen = false;
+  audio.reset();
   const safe = normalizeMapDef(def || mapstore.getCurrentDef());
   createSession(safe);
   mode = 'play';
@@ -717,6 +726,7 @@ function startGame(def) {
   if (ui.pauseNote) ui.pauseNote.textContent = '菜单打开时对局暂停';
   if (ui.hudTag) ui.hudTag.textContent = `单人训练 · ${world.name}`;
   applySettings();
+  audio.play('start', { local: true });
 }
 
 // 联机会话已进入对局（房主开始 / 中途加入）：接管当前 world / match / camera，进入与单机相同的对局界面
@@ -731,6 +741,7 @@ function enterNetGame() {
   camera.lookFactor = settings.lookFactor;
   camera.followRate = settings.followRate;
   exitNetMode(); // 先清掉旧状态（分数缓存 / 面板 / 选枪面板等），再设置联机标记
+  audio.reset();
   pickerOpen = false;
   netMode = true;
   document.body.classList.add('in-net');
@@ -755,6 +766,7 @@ function enterNetGame() {
     const room = netSession.room;
     ui.hudTag.textContent = `${modeName(match.mode)} · ${world.name}${room ? ` · 房间 #${room.id}` : ''}`;
   }
+  audio.play('start', { local: true });
 }
 
 function openEditor() {
@@ -816,6 +828,7 @@ window.__game = {
   toast,
   settings,
   applySettings,
+  audio,
   weapons: WEAPONS,
   startGame,
   goHome,
@@ -901,6 +914,54 @@ shieldButton.onclick = () => {
   }, 2500) };
 };
 const labPanel = installLabPanel(window.__game);
+
+// 对局事件 → 音效（单人 / 联机共用；自己发出的声音不衰减，其他人的按距离与左右方位衰减）
+function playEventAudio(ev) {
+  if (!match || !local || !ev) return;
+  const speaker = (id) => match.players.find((p) => p.id === id);
+  switch (ev.type) {
+    case 'shoot': {
+      const p = speaker(ev.id);
+      if (!p) break;
+      audio.play('shoot', { weapon: ev.weapon, local: p.id === local.id, x: p.x, y: p.y - 30 });
+      break;
+    }
+    case 'reload': {
+      const p = speaker(ev.id);
+      if (!p) break;
+      audio.play('reloadStart', p.id === local.id ? { local: true } : { x: p.x, y: p.y - 30, level: 0.55 });
+      break;
+    }
+    case 'reloadEnd': {
+      const p = speaker(ev.id);
+      if (!p) break;
+      audio.play('reloadEnd', p.id === local.id ? { local: true } : { x: p.x, y: p.y - 30, level: 0.5 });
+      break;
+    }
+    case 'damage': {
+      if (ev.by === local.id && ev.target !== local.id) audio.play(ev.headshot ? 'headshot' : 'hit', { local: true });
+      if (ev.target === local.id) audio.play('hurt', { local: true });
+      break;
+    }
+    case 'kill': {
+      if (ev.victim === local.id) audio.play('death', { local: true });
+      else if (ev.killer === local.id) audio.play('kill', { local: true });
+      else audio.play('death', { x: ev.x, y: ev.y });
+      break;
+    }
+    case 'explosion':
+      audio.play('explosion', { x: ev.x, y: ev.y });
+      break;
+    case 'heal':
+      if (ev.id === local.id) audio.play('heal', { local: true });
+      break;
+    case 'respawn':
+      if (ev.id === local.id) audio.play('respawn', { local: true });
+      break;
+    default:
+      break;
+  }
+}
 
 // ---------- 联机对局固定步长更新 ----------
 function updateNetPlay(dt) {
@@ -995,10 +1056,12 @@ function updateNetPlay(dt) {
   // 发送输入 + 本地移动预测（服务器快照到达后回滚重放）
   netSession.stepLocal(ctl, dt);
 
-  // 服务器广播事件：镜头震动与武器存档（画面粒子 / 命中标记已在会话里处理）
+  // 服务器广播事件：镜头震动、音效与武器存档（画面粒子 / 命中标记已在会话里处理）
   const evs = match.events;
   if (evs && evs.length) {
+    if (local) audio.setListener(local.x, local.y - 34);
     for (const ev of evs) {
+      playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
         if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
@@ -1142,8 +1205,10 @@ startLoop({
       slot: slotCmd,
     });
 
-    // 命中/击杀/受击的镜头震动（事件由对局逻辑产生）
+    // 命中/击杀/受击的镜头震动与音效（事件由对局逻辑产生）
+    audio.setListener(local.x, local.y - 34);
     for (const ev of match.events) {
+      playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
         if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
@@ -1163,6 +1228,12 @@ startLoop({
     camera.update(dt, local, input.mouseX, input.mouseY, view);
   },
   render() {
+    // 持续音（喷气）与跳跃 / 落地 / 翻滚音：单机菜单暂停时静音，主页 / 编辑器淡出
+    if (mode === 'play' && match) {
+      audio.syncPlayers(!netMode && menu.open() ? [] : match.players, local ? local.id : null);
+    } else {
+      audio.syncPlayers([], null);
+    }
     if (mode !== 'play' || !world) return;
     syncHud();
     renderer.render({

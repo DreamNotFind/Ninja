@@ -26,6 +26,9 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     followVal: document.getElementById('set-follow-val'),
     autoReload: document.getElementById('set-autoreload'),
     vignette: document.getElementById('set-vignette'),
+    sound: document.getElementById('set-sound'),
+    volume: document.getElementById('set-volume'),
+    volumeVal: document.getElementById('set-volume-val'),
     botGroup: document.getElementById('set-bot'),
     botDesc: document.getElementById('set-bot-desc'),
     resetSettings: document.getElementById('reset-settings'),
@@ -57,6 +60,10 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     el.followVal.textContent = `${Math.round(settings.followRate)}`;
     el.autoReload.checked = !!settings.autoReload;
     el.vignette.checked = !!settings.vignette;
+    el.sound.checked = !!settings.sound;
+    const volumePct = Math.round((settings.volume ?? 0.7) * 100);
+    el.volume.value = String(volumePct);
+    el.volumeVal.textContent = `${volumePct}%`;
     // 人机实力档位
     const sk = getBotSkill(settings.botSkill);
     if (el.botDesc) el.botDesc.textContent = sk.desc;
@@ -95,6 +102,15 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
   });
   el.vignette.addEventListener('change', () => {
     settings.vignette = el.vignette.checked;
+    onSettingsChange(settings);
+  });
+  el.sound.addEventListener('change', () => {
+    settings.sound = el.sound.checked;
+    onSettingsChange(settings);
+  });
+  el.volume.addEventListener('input', () => {
+    settings.volume = Number(el.volume.value) / 100;
+    el.volumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
     onSettingsChange(settings);
   });
   el.resetSettings.addEventListener('click', () => {
