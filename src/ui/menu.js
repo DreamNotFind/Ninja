@@ -27,6 +27,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     autoReload: document.getElementById('set-autoreload'),
     vignette: document.getElementById('set-vignette'),
     sound: document.getElementById('set-sound'),
+    uiSound: document.getElementById('set-ui-sound'),
     volume: document.getElementById('set-volume'),
     volumeVal: document.getElementById('set-volume-val'),
     botGroup: document.getElementById('set-bot'),
@@ -61,6 +62,7 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     el.autoReload.checked = !!settings.autoReload;
     el.vignette.checked = !!settings.vignette;
     el.sound.checked = !!settings.sound;
+    if (el.uiSound) el.uiSound.checked = settings.uiSound !== false;
     const volumePct = Math.round((settings.volume ?? 0.7) * 100);
     el.volume.value = String(volumePct);
     el.volumeVal.textContent = `${volumePct}%`;
@@ -108,6 +110,12 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     settings.sound = el.sound.checked;
     onSettingsChange(settings);
   });
+  if (el.uiSound) {
+    el.uiSound.addEventListener('change', () => {
+      settings.uiSound = el.uiSound.checked;
+      onSettingsChange(settings);
+    });
+  }
   el.volume.addEventListener('input', () => {
     settings.volume = Number(el.volume.value) / 100;
     el.volumeVal.textContent = `${Math.round(settings.volume * 100)}%`;

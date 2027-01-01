@@ -1,5 +1,6 @@
 // 程序化音效：全部由 Web Audio API 实时合成（振荡器 + 噪声 + 滤波器 + 包络），不加载任何音频素材。
-// 对局事件由 main.js 翻译成 play()；喷气循环与跳跃 / 落地 / 翻滚等连续动作由 syncPlayers() 每帧检测。
+// 对局事件由 main.js 翻译成 play()；喷气循环、脚步与跳跃 / 落地 / 翻滚等连续动作由 syncPlayers() 每帧检测。
+// 音效分两类：游戏音效（对局内）与提示音效（界面 / 通知），由 setEnabled / setUiEnabled 分别开关。
 // 浏览器自动播放策略：AudioContext 只在第一次用户交互（pointerdown / keydown / touchstart）后创建并恢复。
 import { clamp } from './core/math.js';
 
@@ -152,15 +153,30 @@ const DEFS = {
       T('triangle', 2300, 1500, 0.022, 0.09, { a: 0.001 }),
     ],
   },
-  // 击杀确认：低频重击 + 上行铃音
+  // 击杀确认：更沉的低频重击（下潜更低、余音更长）+ 短促上行确认音
   kill: {
     layers: [
-      T('sine', 190, 70, 0.16, 0.4),
-      T('triangle', 660, 880, 0.11, 0.18, { at: 0.02 }),
-      T('sine', 990, 990, 0.12, 0.12, { at: 0.06 }),
-      N('highpass', 1800, 1200, 0.07, 0.12, { a: 0.001 }),
+      T('sine', 150, 42, 0.3, 0.54),
+      T('triangle', 96, 40, 0.24, 0.28),
+      N('lowpass', 1000, 150, 0.2, 0.24, { q: 0.7 }),
+      T('triangle', 640, 800, 0.12, 0.16, { at: 0.02 }),
+      T('sine', 960, 960, 0.14, 0.1, { at: 0.07 }),
     ],
-    trim: 0.95,
+    trim: 1.22,
+  },
+  // 爆头击杀：金属脆裂 + 高八度双铃音 + 更深的重击，与普通击杀明显区分
+  killHead: {
+    layers: [
+      N('highpass', 5600, 2000, 0.065, 0.32, { a: 0.001 }),
+      T('triangle', 2500, 720, 0.095, 0.16, { a: 0.001 }),
+      T('sine', 1568, 1568, 0.24, 0.15, { at: 0.02 }),
+      T('sine', 2349, 2349, 0.2, 0.1, { at: 0.06 }),
+      T('sine', 170, 40, 0.34, 0.5),
+      T('triangle', 84, 34, 0.28, 0.28),
+      N('lowpass', 1200, 170, 0.26, 0.24, { q: 0.7 }),
+      T('square', 1046, 1568, 0.075, 0.06, { at: 0.1, ft: 'lowpass', ff: [3200, 5200], q: 0.9 }),
+    ],
+    trim: 1.15,
   },
   // 自己受伤：闷响 + 低沉短促的痛感
   hurt: {
@@ -244,6 +260,15 @@ const DEFS = {
       T('sine', 115, 52, 0.085, 0.26),
       N('lowpass', 420, 140, 0.065, 0.1),
     ],
+  },
+  // 脚步：极轻的鞋底触地声（只在地面移动时按步频触发）
+  step: {
+    layers: [
+      N('lowpass', 420, 150, 0.045, 0.07, { q: 0.7, a: 0.001 }),
+      N('bandpass', 1150, 720, 0.028, 0.03, { q: 1.1, a: 0.001 }),
+      T('sine', 100, 58, 0.05, 0.06, { a: 0.002 }),
+    ],
+    trim: 1.5,
   },
   uiClick: {
     layers: [
@@ -367,18 +392,137 @@ export function createSynth(ctx, dest) {
   };
 }
 
-// ---------- 游戏内音频引擎 ----------
+/**
+ * 构建一路喷气循环声（等离子气流 + 高频嘶声 + 电驱嗡鸣 + 轻微颤音），返回可实时调频调音量的控制句柄。
+ * 不使用低频锯齿 / 宽带噪声，避免“拖拉机”一样的低频轰鸣；导出便于用 OfflineAudioContext 离线验证频谱。
+ * @param {BaseAudioContext} ctx
+ * @param {AudioNode} dest 输出目标（引擎里是总线）
+ * @param {number} [seed] 实例种子：让不同玩家的音高与噪声起点略有差别
+ */
+export function buildJetVoice(ctx, dest, seed = 0) {
+  try {
+    const s = Math.abs(seed | 0) || 0;
+    // 1) 等离子气流：高通 + 带通噪声（高频段，随功率上扬）
+    const noise = ctx.createBufferSource();
+    noise.buffer = getNoiseBuffer(ctx);
+    noise.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 700;
+    hp.Q.value = 0.7;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1500 + (s % 5) * 60;
+    bp.Q.value = 1.1;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.38;
+    noise.connect(hp);
+    hp.connect(bp);
+    bp.connect(ng);
+
+    // 2) 细碎高频空气嘶声
+    const air = ctx.createBufferSource();
+    air.buffer = getNoiseBuffer(ctx);
+    air.loop = true;
+    const airF = ctx.createBiquadFilter();
+    airF.type = 'highpass';
+    airF.frequency.value = 5200;
+    const ag = ctx.createGain();
+    ag.gain.value = 0.04;
+    air.connect(airF);
+    airF.connect(ag);
+
+    // 3) 电驱动嗡鸣：三角波经高共振带通 + 非整数倍泛音，带轻微颤音
+    const base = 190 + (s % 4) * 9;
+    const whine = ctx.createOscillator();
+    whine.type = 'triangle';
+    whine.frequency.value = base;
+    const wf = ctx.createBiquadFilter();
+    wf.type = 'bandpass';
+    wf.frequency.value = 520;
+    wf.Q.value = 4.5;
+    const wg = ctx.createGain();
+    wg.gain.value = 0.26;
+    whine.connect(wf);
+    wf.connect(wg);
+
+    const over = ctx.createOscillator();
+    over.type = 'sine';
+    over.frequency.value = base * 2.51;
+    const og = ctx.createGain();
+    og.gain.value = 0.055;
+    over.connect(og);
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 5.2 + (s % 3) * 0.4;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 7;
+    lfo.connect(lfoG);
+    lfoG.connect(whine.detune);
+    lfoG.connect(over.detune);
+
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    ng.connect(out);
+    ag.connect(out);
+    wg.connect(out);
+    og.connect(out);
+    out.connect(dest);
+
+    const t0 = ctx.currentTime;
+    const offset = ((s % 7) * 0.23) % 1;
+    noise.start(t0, offset * (NOISE_SECONDS - 0.15));
+    air.start(t0, ((offset + 0.37) % 1) * (NOISE_SECONDS - 0.15));
+    whine.start(t0);
+    over.start(t0);
+    lfo.start(t0);
+
+    return {
+      nodes: { noise, hp, bp, ng, air, airF, ag, whine, wf, wg, over, og, lfo, lfoG, out },
+      /** 随喷射功率（0..1）实时调整音色：功率越大，气流越亮、嗡鸣越高 */
+      update(power, when) {
+        const pw = clamp(power, 0, 1);
+        const t = when ?? ctx.currentTime;
+        bp.frequency.setTargetAtTime(1500 + 1100 * pw, t, 0.08);
+        wf.frequency.setTargetAtTime(480 + 520 * pw, t, 0.1);
+        const f = base * (0.94 + 0.32 * pw);
+        whine.frequency.setTargetAtTime(f, t, 0.06);
+        over.frequency.setTargetAtTime(f * 2.51, t, 0.06);
+        lfoG.gain.setTargetAtTime(5 + 6 * pw, t, 0.1);
+      },
+      setGain(v, when, tau = 0.045) {
+        out.gain.setTargetAtTime(Math.max(0, v), when ?? ctx.currentTime, tau);
+      },
+      fadeOut(when) {
+        out.gain.setTargetAtTime(0, when ?? ctx.currentTime, 0.05);
+      },
+      dispose() {
+        for (const n of [noise, air, whine, over, lfo]) {
+          try { n.stop(); } catch { /* 已停止 */ }
+        }
+        for (const n of [noise, hp, bp, ng, air, airF, ag, whine, wf, wg, over, og, lfo, lfoG, out]) {
+          try { n.disconnect(); } catch { /* 已断开 */ }
+        }
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 const THROTTLE = {
   hit: 35,
   headshot: 40,
   kill: 70,
+  killHead: 90,
   hurt: 55,
   heal: 180,
   respawn: 400,
   roll: 120,
   jump: 70,
   land: 70,
+  step: 75,
   uiClick: 28,
   uiOpen: 60,
   uiBack: 60,
@@ -392,9 +536,26 @@ const THROTTLE = {
 
 const SHOOT_THROTTLE = { flamer: 42 };
 
+// 提示音效（界面 / 通知类）与游戏音效（对局内）分开控制；未列出的都算游戏音效
+const UI_SOUNDS = {
+  uiClick: true,
+  uiOpen: true,
+  uiBack: true,
+  chat: true,
+  start: true,
+};
+
+// 喷气循环声的基础音量（旧版 0.55 太吵，且低频锯齿像拖拉机；现改为高频等离子 + 电驱嗡鸣）
+export const JET_LEVEL = 0.2;
+// 喷气循环声最多同时存在的实例数
+const MAX_JET_VOICES = 12;
+
+// ---------- 游戏内音频引擎 ----------
+
 /**
  * 创建游戏音频引擎。必须至少在第一次用户手势之后才能发声（浏览器自动播放限制），
  * 引擎会自动监听首次 pointerdown / keydown / touchstart 并解锁。
+ * 音效分两类独立开关：游戏音效（对局内射击 / 命中 / 喷气 / 脚步等）与提示音效（按钮 / 菜单 / 聊天 / 开局）。
  */
 export function createAudio() {
   const state = {
@@ -403,7 +564,8 @@ export function createAudio() {
     bus: null,
     master: null,
     unlocked: false,
-    enabled: true,
+    enabled: true, // 游戏音效
+    uiEnabled: true, // 提示音效
     volume: 0.7,
     listener: null,
     prev: new Map(),
@@ -411,10 +573,11 @@ export function createAudio() {
     last: new Map(),
   };
   const stats = { plays: 0, dropped: 0, byName: {} };
+  const active = () => state.enabled || state.uiEnabled;
 
   function wake() {
     const ctx = state.ctx;
-    if (ctx && state.enabled && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (ctx && active() && ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
 
   function unlock() {
@@ -435,7 +598,7 @@ export function createAudio() {
       limiter.attack.value = 0.001;
       limiter.release.value = 0.12;
       const master = ctx.createGain();
-      master.gain.value = state.enabled ? state.volume * OUTPUT_GAIN : 0;
+      master.gain.value = state.volume * OUTPUT_GAIN;
       master.connect(limiter);
       limiter.connect(ctx.destination);
       state.ctx = ctx;
@@ -443,7 +606,7 @@ export function createAudio() {
       state.master = master;
       state.synth = createSynth(ctx, master);
       state.unlocked = true;
-      if (!state.enabled) ctx.suspend().catch(() => {});
+      if (!active()) ctx.suspend().catch(() => {});
       else if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     } catch {
       state.ctx = null;
@@ -468,7 +631,9 @@ export function createAudio() {
   }
 
   function play(name, opts = {}) {
-    if (!state.enabled || !state.unlocked || !state.ctx || !state.synth) return false;
+    if (!state.unlocked || !state.ctx || !state.synth) return false;
+    // 提示音效（界面 / 通知）与游戏音效各自受自己的开关控制
+    if (UI_SOUNDS[name] ? !state.uiEnabled : !state.enabled) return false;
     const statKey = name === 'shoot' ? `shoot:${opts.weapon || 'rifle'}` : name;
     // 普通命中与爆头共用命中确认的节流（一次多弹丸射击只响一下）
     const throttleKey = name === 'shoot' ? statKey : name === 'headshot' ? 'hit' : name;
@@ -503,54 +668,15 @@ export function createAudio() {
   // ---------- 喷气循环声 ----------
   function createJetVoice(p) {
     const ctx = state.ctx;
-    if (!ctx || state.jets.size >= 12) return null;
-    try {
-      const noise = ctx.createBufferSource();
-      noise.buffer = getNoiseBuffer(ctx);
-      noise.loop = true;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 540 + ((p.id || 0) % 5) * 24;
-      bp.Q.value = 0.62;
-      const ng = ctx.createGain();
-      ng.gain.value = 0.62;
-      noise.connect(bp);
-      bp.connect(ng);
-
-      const hum = ctx.createOscillator();
-      hum.type = 'sawtooth';
-      hum.frequency.value = 62 + ((p.id || 0) % 4) * 3;
-      const humF = ctx.createBiquadFilter();
-      humF.type = 'lowpass';
-      humF.frequency.value = 230;
-      const hg = ctx.createGain();
-      hg.gain.value = 0.2;
-      hum.connect(humF);
-      humF.connect(hg);
-
-      const out = ctx.createGain();
-      out.gain.value = 0;
-      ng.connect(out);
-      hg.connect(out);
-      out.connect(state.bus);
-
-      const t = ctx.currentTime;
-      noise.start(t, ((p.id || 0) % 7) * 0.23);
-      hum.start(t);
-      const voice = { noise, bp, ng, hum, humF, hg, out };
-      state.jets.set(p.id, voice);
-      return voice;
-    } catch {
-      return null;
-    }
+    if (!ctx || state.jets.size >= MAX_JET_VOICES) return null;
+    const voice = buildJetVoice(ctx, state.bus, p.id || 0);
+    if (!voice) return null;
+    state.jets.set(p.id, voice);
+    return voice;
   }
 
   function disposeJetVoice(v) {
-    try { v.noise.stop(); } catch { /* 已停止 */ }
-    try { v.hum.stop(); } catch { /* 已停止 */ }
-    for (const n of [v.noise, v.bp, v.ng, v.hum, v.humF, v.hg, v.out]) {
-      try { n.disconnect(); } catch { /* 已断开 */ }
-    }
+    if (v && typeof v.dispose === 'function') v.dispose();
   }
 
   function fadeOutJetVoice(v, delayMs) {
@@ -559,13 +685,13 @@ export function createAudio() {
       disposeJetVoice(v);
       return;
     }
-    try { v.out.gain.setTargetAtTime(0, ctx.currentTime, 0.04); } catch { /* 忽略 */ }
+    try { v.fadeOut(ctx.currentTime); } catch { /* 忽略 */ }
     setTimeout(() => disposeJetVoice(v), delayMs);
   }
 
   // ---------- 连续动作声：每渲染帧由 main.js 调用 ----------
   /**
-   * 同步玩家列表：更新听者位置、喷气尾焰循环、跳跃 / 落地 / 翻滚边沿。
+   * 同步玩家列表：更新听者位置、喷气尾焰循环、脚步、跳跃 / 落地 / 翻滚边沿。
    * 传空数组（暂停、主页、编辑器）会淡出所有喷气声。
    */
   function syncPlayers(players, localId = null) {
@@ -577,7 +703,13 @@ export function createAudio() {
     for (const p of list) {
       ids.add(p.id);
       const prev = state.prev.get(p.id);
-      state.prev.set(p.id, { onGround: !!p.onGround, vy: p.vy || 0, rollT: p.rollT || 0 });
+      const stepIdx = Math.floor((p.runPhase || 0) / Math.PI);
+      state.prev.set(p.id, {
+        onGround: !!p.onGround,
+        vy: p.vy || 0,
+        rollT: p.rollT || 0,
+        stepIdx,
+      });
       if (prev && state.unlocked && state.enabled && p.alive) {
         const isLocal = p.id === localId;
         const heard = isLocal || !state.listener || Math.hypot(p.x - state.listener.x, p.y - state.listener.y) < 1900;
@@ -593,6 +725,22 @@ export function createAudio() {
           if (!prev.onGround && p.onGround && prev.vy > 240) {
             const k = clamp((prev.vy - 240) / 800, 0.15, 1);
             play('land', { local: isLocal, x: p.x, y: p.y, level: 0.4 + 0.6 * k });
+          }
+          // 脚步：地面移动时跑步相位每跨过 π 落一步（与腿脚摆动同频），蹲走更轻，趴姿 / 静止不响
+          if (
+            prev.stepIdx !== stepIdx &&
+            p.onGround &&
+            (p.proneT || 0) < 0.5 &&
+            Math.abs(p.vx || 0) > 40
+          ) {
+            const speedN = clamp(Math.abs(p.vx) / 420, 0, 1);
+            const low = 1 - 0.5 * clamp(p.crouchT || 0, 0, 1);
+            play('step', {
+              local: isLocal,
+              x: p.x,
+              y: p.y,
+              level: (0.22 + 0.26 * speedN) * low * (0.85 + Math.random() * 0.15),
+            });
           }
         }
       }
@@ -611,7 +759,7 @@ export function createAudio() {
     const now = state.ctx.currentTime;
     if (!list.length) {
       for (const v of state.jets.values()) {
-        try { v.out.gain.setTargetAtTime(0, now, 0.04); } catch { /* 忽略 */ }
+        try { v.fadeOut(now); } catch { /* 忽略 */ }
       }
       return;
     }
@@ -625,18 +773,17 @@ export function createAudio() {
           const d = Math.hypot(p.x - state.listener.x, p.y - state.listener.y);
           att = 1 / (1 + Math.pow(d / 760, 1.8));
         }
-        target = 0.55 * clamp(p.jetPower || 0, 0, 1) * att;
+        target = JET_LEVEL * clamp(p.jetPower || 0, 0, 1) * att;
       }
-      if (target > 0.01) {
+      if (target > 0.004) {
         const voice = state.jets.get(p.id) || createJetVoice(p);
         if (voice) {
-          voice.out.gain.setTargetAtTime(target, now, 0.045);
-          voice.bp.frequency.setTargetAtTime(540 + 700 * (p.jetPower || 0), now, 0.08);
-          voice.hum.frequency.setTargetAtTime(58 + 24 * (p.jetPower || 0), now, 0.1);
+          voice.setGain(target, now, 0.045);
+          voice.update(p.jetPower || 0, now);
         }
       } else {
         const voice = state.jets.get(p.id);
-        if (voice) voice.out.gain.setTargetAtTime(0, now, 0.05);
+        if (voice) voice.setGain(0, now, 0.05);
       }
     }
   }
@@ -647,20 +794,31 @@ export function createAudio() {
     if (state.ctx) {
       const now = state.ctx.currentTime;
       for (const v of state.jets.values()) {
-        try { v.out.gain.setTargetAtTime(0, now, 0.04); } catch { /* 忽略 */ }
+        try { v.fadeOut(now); } catch { /* 忽略 */ }
       }
     }
   }
 
-  function setEnabled(v) {
-    state.enabled = !!v;
+  // 两个开关共用：只要还有一类音效开着就保持音频上下文运行；两类都关掉时挂起省电
+  function applyChannels() {
     const ctx = state.ctx;
     if (!ctx) return;
+    const on = active();
     if (state.master) {
-      state.master.gain.setTargetAtTime(state.enabled ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
+      state.master.gain.setTargetAtTime(on ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
     }
-    if (!state.enabled) ctx.suspend().catch(() => {});
+    if (!on) ctx.suspend().catch(() => {});
     else ctx.resume().catch(() => {});
+  }
+
+  function setEnabled(v) {
+    state.enabled = !!v;
+    applyChannels();
+  }
+
+  function setUiEnabled(v) {
+    state.uiEnabled = !!v;
+    applyChannels();
   }
 
   function setVolume(v) {
@@ -669,7 +827,7 @@ export function createAudio() {
     state.volume = clamp(n, 0, 1);
     const ctx = state.ctx;
     if (ctx && state.master) {
-      state.master.gain.setTargetAtTime(state.enabled ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
+      state.master.gain.setTargetAtTime(active() ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
     }
   }
 
@@ -682,6 +840,7 @@ export function createAudio() {
       unlocked: state.unlocked,
       ctxState: state.ctx ? state.ctx.state : 'none',
       enabled: state.enabled,
+      uiEnabled: state.uiEnabled,
       volume: state.volume,
       listener: state.listener ? { ...state.listener } : null,
       jets: state.jets.size,
@@ -706,7 +865,9 @@ export function createAudio() {
         : null;
       if (!t) return;
       if (t.disabled) return;
-      play('uiClick');
+      // 延后到这次点击的 change 处理之后再播放：
+      // 打开「提示音效」开关的同一击能立刻听到确认声，关闭时则不再响
+      setTimeout(() => play('uiClick'), 0);
     }, true);
   }
 
@@ -716,6 +877,7 @@ export function createAudio() {
     syncPlayers,
     reset,
     setEnabled,
+    setUiEnabled,
     setVolume,
     setListener,
     getStats,

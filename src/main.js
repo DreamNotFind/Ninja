@@ -126,7 +126,7 @@ function handleBanned(info) {
 
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
-const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal', sound: true, volume: 0.7 };
+const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal', sound: true, uiSound: true, volume: 0.7 };
 const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master', 'grandmaster'];
 const DEFAULT_HUD_TAG = `${VERSION_LABEL} · 单人 / 联机房间`;
 
@@ -145,6 +145,7 @@ function loadSettings() {
     if (typeof s.autoReload === 'boolean') out.autoReload = s.autoReload;
     if (typeof s.vignette === 'boolean') out.vignette = s.vignette;
     if (typeof s.sound === 'boolean') out.sound = s.sound;
+    if (typeof s.uiSound === 'boolean') out.uiSound = s.uiSound;
     out.volume = clampNum(s.volume, 0, 1, out.volume);
     if (BOT_SKILL_IDS.includes(s.botSkill)) out.botSkill = s.botSkill;
   } catch {
@@ -175,6 +176,7 @@ function applySettings() {
   }
   vignetteEl.style.display = settings.vignette ? '' : 'none';
   audio.setEnabled(settings.sound !== false);
+  audio.setUiEnabled(settings.uiSound !== false);
   audio.setVolume(settings.volume ?? 0.7);
 }
 
@@ -944,8 +946,9 @@ function playEventAudio(ev) {
       break;
     }
     case 'kill': {
+      // 自己击杀：爆头击杀用更亮、更重的独立音效；自己被击杀：阵亡音
       if (ev.victim === local.id) audio.play('death', { local: true });
-      else if (ev.killer === local.id) audio.play('kill', { local: true });
+      else if (ev.killer === local.id) audio.play(ev.headshot ? 'killHead' : 'kill', { local: true });
       else audio.play('death', { x: ev.x, y: ev.y });
       break;
     }
