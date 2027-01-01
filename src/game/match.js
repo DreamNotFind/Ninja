@@ -1164,9 +1164,13 @@ function addEffect(match, e) {
   if (match.effects.length > 40) match.effects.splice(0, match.effects.length - 40);
 }
 
-// 选择离所有存活敌人尽量远的重生点（带一点随机）；组队模式同队不参与避让，
-// 且只在所属队伍的重生点里选（蓝队左侧 / 红队右侧，地图里可自定义），不回落到对方半场
-function pickSpawn(match, p) {
+// 重生点「附近」的安全半径：此半径内没有存活敌人，该重生点就可以被选中
+export const SPAWN_SAFE_RADIUS = 460;
+
+// 重生点选择：不再挑「离敌人最远」的点，而是把所有「附近（SPAWN_SAFE_RADIUS 内）没有存活敌人」的重生点都收进候选池，
+// 在候选之间等概率随机，让重生位置分散、更随机；只有当所有重生点附近都有敌人（被堵家）时，
+// 才退回选离最近敌人最远的那个点。组队模式同队不算威胁，且只在所属队伍的重生点池里选（蓝队左侧 / 红队右侧，地图里可自定义）。
+export function pickSpawn(match, p) {
   const world = match.world;
   let pts = world.spawnPoints;
   if (match.mode === 'teams' && p.team) {
@@ -1174,21 +1178,28 @@ function pickSpawn(match, p) {
     if (tp && tp.length) pts = tp;
   }
   if (!pts || pts.length === 0) pts = world.spawnPoints;
+  if (!pts || pts.length === 0) return world.spawn;
+  const r2 = SPAWN_SAFE_RADIUS * SPAWN_SAFE_RADIUS;
+  const safe = [];
   let best = pts[0];
-  let bestScore = -Infinity;
+  let bestNear = -1;
   for (const pt of pts) {
-    let nearest = Infinity;
+    let nearest = Infinity; // 最近敌人的距离平方
     for (const o of match.players) {
       if (o === p || !o.alive) continue;
       if (match.mode === 'teams' && p.team && o.team === p.team) continue;
-      nearest = Math.min(nearest, Math.hypot(o.x - pt.x, o.y - pt.y));
+      const dx = o.x - pt.x;
+      const dy = o.y - pt.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < nearest) nearest = d2;
     }
-    const score = (nearest === Infinity ? 1e9 : nearest) + Math.random() * 120;
-    if (score > bestScore) {
-      bestScore = score;
+    if (nearest >= r2) safe.push(pt);
+    if (nearest > bestNear) {
+      bestNear = nearest;
       best = pt;
     }
   }
+  if (safe.length) return safe[(Math.random() * safe.length) | 0];
   return best;
 }
 
