@@ -4,6 +4,32 @@
 
 const R = (mat, x, y, w, h) => ({ shape: 'rect', mat, x, y, w, h });
 const P = (type, x, y, flip = false) => ({ type, x, y, flip });
+// 斜坡：把「顶面线段 (x1,y1)→(x2,y2)」变成带厚度的旋转矩形（只用于有坡度的斜面，角度控制在 ≤33° 内便于步行）
+const SL = (mat, x1, y1, x2, y2, t = 26) => {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const rot = Math.round(Math.atan2(y2 - y1, x2 - x1) * 10000) / 10000;
+  const nx = -Math.sin(rot);
+  const ny = Math.cos(rot);
+  const cx = (x1 + x2) / 2 + (nx * t) / 2;
+  const cy = (y1 + y2) / 2 + (ny * t) / 2;
+  return { shape: 'rect', mat, x: cx - len / 2, y: cy - t / 2, w: len, h: t, rot };
+};
+// 左右镜像（以地图中线为轴）：矩形 / 椭圆 / 多边形的水平镜像
+function mirrorSolid(s, W) {
+  if (s.shape === 'ellipse') {
+    const out = { shape: 'ellipse', mat: s.mat, cx: W - s.cx, cy: s.cy, rx: s.rx, ry: s.ry };
+    if (s.rot) out.rot = -s.rot;
+    return out;
+  }
+  if (s.shape === 'poly') {
+    return { shape: 'poly', mat: s.mat, points: s.points.map((p) => ({ x: W - p.x, y: p.y })) };
+  }
+  const cx = (s.x ?? 0) + (s.w ?? 0) / 2;
+  const out = { shape: 'rect', mat: s.mat, x: W - cx - (s.w ?? 0) / 2, y: s.y, w: s.w, h: s.h };
+  if (s.rot) out.rot = -s.rot;
+  return out;
+}
+const mirrorPoint = (p, W) => ({ x: W - p.x, y: p.y });
 
 // ---------- 1) 熔炉斗场：2200×1200 小型对称竞技场 ----------
 function arenaMap() {
@@ -410,4 +436,300 @@ function citadelMap() {
   };
 }
 
-export const EXTRA_BUILTIN_MAPS = [arenaMap(), snowMap(), neonMap(), ruinsMap(), citadelMap()];
+// ---------- 6) 云梯天城：9200×3800 四层阶梯对称大图（地面 → 一层 2400 → 二层 1800 → 三层 1200 → 中央天桥 + 跳台） ----------
+// 左右两侧各有一条 30° 长坡依次上行（地面→一层→二层→三层），三层由中央天桥连通；台阶/挡墙/掩体构成层次攻防。
+function spireMap() {
+  const W = 9200;
+  const H = 3800;
+  const gy = 3000;
+  const solids = [R('stone', 0, gy, W, H - gy)];
+  // 左半区（蓝方）逐层升高的阶梯、斜坡与掩体
+  const left = [
+    SL('stone', 480, gy, 1520, 2400), // 地面 → 一层 斜坡（30°）
+    R('brick', 1520, 2400, 1500, 70), // 一层平台 x1520..3020，顶 2400
+    SL('stone', 1720, 2400, 2760, 1800), // 一层 → 二层 斜坡（30°）
+    R('brick', 2760, 1800, 1440, 70), // 二层平台 x2760..4200，顶 1800
+    SL('marble', 2900, 1800, 3900, 1200), // 二层 → 三层 斜坡（31°）
+    R('marble', 3900, 1200, 500, 70), // 三层平台 x3900..4400，顶 1200
+    R('brick', 1620, 2800, 340, 200), // 地面掩体（顶 2800，200 高可跳上）
+    R('brick', 2860, 2260, 150, 140), // 一层挡墙（顶 2260）
+    R('metal', 3980, 1660, 150, 140), // 二层挡墙（顶 1660）
+    R('marble', 4250, 1080, 150, 120), // 三层女儿墙（顶 1080）
+  ];
+  for (const s of left) solids.push(s);
+  for (const s of left) solids.push(mirrorSolid(s, W));
+  // 中央：地面纪念碑、三层天桥（4400..4800 连接左右三层）、天桥上方的跳台（200 高，可跳上）
+  solids.push(R('gold', 4460, 2700, 280, 300));
+  solids.push(R('gold', 4400, 1200, 400, 50));
+  solids.push(R('gold', 4460, 1000, 280, 28));
+  const blue = [
+    { x: 150, y: gy },
+    { x: 1420, y: gy },
+    { x: 2650, y: 2400 },
+    { x: 3600, y: 1800 },
+    { x: 4150, y: 1200 },
+  ];
+  return {
+    id: 'builtin-spire',
+    name: '云梯天城',
+    w: W,
+    h: H,
+    bg: 'dawn',
+    solids,
+    props: [
+      P('tree', 340, gy),
+      P('sakura', 8860, gy),
+      P('lamp', 2900, gy),
+      P('lamp', 6300, gy),
+      P('crate', 1350, gy),
+      P('barrel', 7850, gy),
+      P('fountain', 4180, gy),
+      P('fountain', 7020, gy),
+      P('tent', 6060, gy),
+      P('sign', 2340, gy),
+      P('sign', 6860, gy),
+      P('crate', 2150, 2400),
+      P('crate', 2700, 2400),
+      P('barrel', 7050, 2400),
+      P('crate', 6500, 2400),
+      P('lamp', 3820, 1800),
+      P('lamp', 5380, 1800),
+      P('bush', 4100, 1200),
+      P('bush', 7100, 1200),
+      P('flag', 4320, 1080),
+      P('flag', 6880, 1080, true),
+    ],
+    spawns: {
+      ffa: [
+        { x: 150, y: gy },
+        { x: 2400, y: gy },
+        { x: 3300, y: gy },
+        { x: 5900, y: gy },
+        { x: 6800, y: gy },
+        { x: 9050, y: gy },
+        { x: 2100, y: 2400 },
+        { x: 7100, y: 2400 },
+        { x: 3600, y: 1800 },
+        { x: 5600, y: 1800 },
+        { x: 4050, y: 1200 },
+        { x: 5150, y: 1200 },
+        { x: 4600, y: 1200 },
+        { x: 4600, y: 1000 },
+      ],
+      blue,
+      red: blue.map((p) => mirrorPoint(p, W)),
+    },
+  };
+}
+
+// ---------- 7) 熔渊矿坑：10400×4200 露天矿坑式多层大图（矿坑地面 3400 → 矿道 2900 → 栈台 2400 → 高台 1900 → 中央天桥） ----------
+// 地面中央是熔岩湖与踏石；两翼木栈道逐层爬升，中间由断桥栈道与三层天桥跨过矿坑。
+function abyssMap() {
+  const W = 10400;
+  const H = 4200;
+  const gy = 3400;
+  const solids = [
+    R('obsidian', 0, gy, 4400, H - gy),
+    R('lava', 4400, gy, 1600, H - gy), // 中央熔岩湖
+    R('obsidian', 6000, gy, 4400, H - gy),
+  ];
+  // 左半区（蓝方）逐层升高的矿道栈台与斜坡
+  const left = [
+    SL('wood', 1150, gy, 1950, 2900), // 地面 → L1（32°）
+    R('wood', 1950, 2900, 1900, 40), // L1 栈台 x1950..3850，顶 2900
+    SL('wood', 2250, 2900, 3050, 2400), // L1 → L2
+    R('rust', 3050, 2400, 1600, 44), // L2 栈台 x3050..4650，顶 2400
+    SL('metal', 3350, 2400, 4150, 1900), // L2 → L3
+    R('metal', 4150, 1900, 850, 46), // L3 高台 x4150..5000，顶 1900
+    R('rust', 3300, 2760, 140, 140), // L1 掩体（顶 2760）
+    R('metal', 4350, 2260, 140, 140), // L2 掩体（顶 2260）
+  ];
+  for (const s of left) solids.push(s);
+  for (const s of left) solids.push(mirrorSolid(s, W));
+  // 中央：L1 断桥栈道（两端各留 380 缺口）、L2 左右断桥（中间 300 缺口）、L3 天桥、熔岩踏石
+  solids.push(R('wood', 4230, 2900, 1940, 40));
+  solids.push(R('metal', 4650, 2400, 400, 30));
+  solids.push(R('metal', 5350, 2400, 400, 30));
+  solids.push(R('gold', 5000, 1900, 400, 40));
+  solids.push(R('stone', 4820, 3200, 300, 40));
+  solids.push(R('stone', 5280, 3200, 300, 40));
+  const blue = [
+    { x: 260, y: gy },
+    { x: 700, y: gy },
+    { x: 3000, y: gy },
+    { x: 3900, y: gy },
+    { x: 2080, y: 2900 },
+    { x: 3600, y: 2900 },
+    { x: 3180, y: 2400 },
+    { x: 4000, y: 2400 },
+    { x: 4300, y: 1900 },
+    { x: 4800, y: 1900 },
+    { x: 4700, y: 2900 },
+  ];
+  return {
+    id: 'builtin-abyss',
+    name: '熔渊矿坑',
+    w: W,
+    h: H,
+    bg: 'night',
+    solids,
+    props: [
+      P('deadTree', 120, gy),
+      P('crate', 980, gy),
+      P('sign', 1500, gy),
+      P('lamp', 900, gy),
+      P('lamp', 9500, gy),
+      P('barrel', 2100, gy),
+      P('rock', 3000, gy),
+      P('rock', 7600, gy),
+      P('crystal', 4200, gy),
+      P('crystal', 6320, gy),
+      P('crystal', 4650, gy),
+      P('crystal', 5760, gy),
+      P('crate', 3650, 2900),
+      P('flag', 4350, 2900),
+      P('flag', 6050, 2900, true),
+      P('barrel', 5000, 2900),
+      P('flag', 5060, 1900),
+      P('flag', 5340, 1900, true),
+      P('crystal', 4900, 2400),
+      P('crystal', 5500, 2400),
+    ],
+    spawns: {
+      ffa: [
+        { x: 260, y: gy },
+        { x: 700, y: gy },
+        { x: 3000, y: gy },
+        { x: 3900, y: gy },
+        { x: 7400, y: gy },
+        { x: 9700, y: gy },
+        { x: 10140, y: gy },
+        { x: 2080, y: 2900 },
+        { x: 3600, y: 2900 },
+        { x: 6800, y: 2900 },
+        { x: 8320, y: 2900 },
+        { x: 5200, y: 2900 },
+        { x: 3180, y: 2400 },
+        { x: 7220, y: 2400 },
+        { x: 4300, y: 1900 },
+        { x: 6100, y: 1900 },
+        { x: 5200, y: 1900 },
+        { x: 4900, y: 3200 },
+        { x: 5500, y: 3200 },
+      ],
+      blue,
+      red: blue.map((p) => mirrorPoint(p, W)),
+    },
+  };
+}
+
+// ---------- 8) 沙海神殿：11200×4600 超大型阶梯金字塔 + 城墙断桥（地面 3900 → 城台 3600 → 上层走道 3300 → 塔身 3000 → 神殿 2800） ----------
+// 中央大金字塔可沿左右两坡逐层登顶（S1→S2→S3→神殿台阶）；两翼城墙顶有断桥与上层走道通向金字塔中层。
+function templeMap() {
+  const W = 11200;
+  const H = 4600;
+  const gy = 3900;
+  const solids = [R('sand', 0, gy, W, H - gy)];
+  // 中央阶梯金字塔（三层台阶 + 顶部神殿 + 两侧踏步）
+  solids.push(R('sand', 3900, 3600, 3400, 300)); // S1 顶 3600
+  solids.push(R('sand', 4480, 3300, 2240, 300)); // S2 顶 3300
+  solids.push(R('sand', 5060, 3000, 1080, 300)); // S3 顶 3000
+  solids.push(R('gold', 5300, 2800, 600, 200)); // 神殿 顶 2800
+  solids.push(R('sand', 5180, 2900, 120, 100)); // 神殿左踏步（顶 2900）
+  solids.push(R('sand', 5900, 2900, 120, 100)); // 神殿右踏步
+  // 左半区（蓝方）：城墙、城台断桥、塔楼与上层走道
+  const left = [
+    SL('sand', 3420, gy, 3900, 3600), // 地面 → S1 左坡
+    SL('sand', 4000, 3600, 4480, 3300), // S1 → S2 左坡
+    SL('sand', 4580, 3300, 5060, 3000), // S2 → S3 左坡
+    R('terracotta', 560, 3600, 1500, 300), // 城墙 x560..2060，顶 3600
+    SL('terracotta', 80, gy, 560, 3600), // 地面 → 城墙坡
+    R('terracotta', 1100, 3480, 140, 120), // 城墙女儿墙（顶 3480）
+    R('sand', 2240, 3600, 620, 44), // 城台断桥 A x2240..2860（顶 3600）
+    R('terracotta', 2300, 3300, 300, 300), // 塔楼（坐落 A 上，顶 3300）
+    R('sand', 2980, 3600, 680, 44), // 城台断桥 B x2980..3660（顶 3600）
+    R('terracotta', 2860, 3300, 600, 30), // 上层走道 C x2860..3460（顶 3300）
+    R('sand', 3660, 3300, 600, 30), // 上层走道 D x3660..4260（顶 3300）
+  ];
+  for (const s of left) solids.push(s);
+  for (const s of left) solids.push(mirrorSolid(s, W));
+  const blue = [
+    { x: 2380, y: gy },
+    { x: 3200, y: gy },
+    { x: 800, y: 3600 },
+    { x: 1700, y: 3600 },
+    { x: 2750, y: 3600 },
+    { x: 2450, y: 3300 },
+    { x: 3150, y: 3300 },
+    { x: 3900, y: 3300 },
+    { x: 5120, y: 3000 },
+  ];
+  return {
+    id: 'builtin-temple',
+    name: '沙海神殿',
+    w: W,
+    h: H,
+    bg: 'desert',
+    solids,
+    props: [
+      P('cactus', 2150, gy),
+      P('cactus', 9050, gy),
+      P('barrel', 3350, gy),
+      P('barrel', 7850, gy),
+      P('crate', 2950, gy),
+      P('crate', 8250, gy),
+      P('sign', 2520, gy),
+      P('sign', 8680, gy),
+      P('tent', 1400, 3600),
+      P('tent', 9800, 3600),
+      P('flag', 1000, 3600),
+      P('flag', 10200, 3600, true),
+      P('lamp', 1850, 3600),
+      P('lamp', 9350, 3600),
+      P('lamp', 2920, 3300),
+      P('lamp', 8280, 3300),
+      P('statue', 3720, 3300),
+      P('statue', 7480, 3300, true),
+      P('arch', 5600, 2800),
+      P('flag', 5380, 2800),
+      P('flag', 5820, 2800, true),
+    ],
+    spawns: {
+      ffa: [
+        { x: 2380, y: gy },
+        { x: 3200, y: gy },
+        { x: 8000, y: gy },
+        { x: 8820, y: gy },
+        { x: 800, y: 3600 },
+        { x: 10400, y: 3600 },
+        { x: 1700, y: 3600 },
+        { x: 9500, y: 3600 },
+        { x: 2750, y: 3600 },
+        { x: 8450, y: 3600 },
+        { x: 2450, y: 3300 },
+        { x: 8750, y: 3300 },
+        { x: 3150, y: 3300 },
+        { x: 8050, y: 3300 },
+        { x: 3900, y: 3300 },
+        { x: 7300, y: 3300 },
+        { x: 5120, y: 3000 },
+        { x: 6080, y: 3000 },
+        { x: 5450, y: 2800 },
+        { x: 5750, y: 2800 },
+      ],
+      blue,
+      red: blue.map((p) => mirrorPoint(p, W)),
+    },
+  };
+}
+
+export const EXTRA_BUILTIN_MAPS = [
+  arenaMap(),
+  snowMap(),
+  neonMap(),
+  ruinsMap(),
+  citadelMap(),
+  spireMap(),
+  abyssMap(),
+  templeMap(),
+];

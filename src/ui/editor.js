@@ -363,12 +363,16 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     return best;
   }
 
-  function transformShapeResize(shape, frame, x0, y0, sx, sy) {
+  // 以「对侧边 / 中心」为不动锚点做缩放：ux/uy ∈ {-1,0,1}
+  // 锚点：ux=1（拖右柄）固定左边 -w/2；ux=-1（拖左柄）固定右边 +w/2；ux=0 固定中心 0（y 同理）
+  function transformShapeResize(shape, frame, sx, sy, ux, uy) {
     const copy = JSON.parse(JSON.stringify(shape));
+    const ax = ux === 1 ? -frame.w / 2 : ux === -1 ? frame.w / 2 : 0;
+    const ay = uy === 1 ? -frame.h / 2 : uy === -1 ? frame.h / 2 : 0;
     const mapPt = (px, py) => {
       const l = frameLocal(frame, px, py);
-      const nx = x0 + (l.x + frame.w / 2) * sx;
-      const ny = y0 + (l.y + frame.h / 2) * sy;
+      const nx = ax + (l.x - ax) * sx;
+      const ny = ay + (l.y - ay) * sy;
       return frameWorld(frame, nx, ny);
     };
     const type = copy.shape || 'rect';
@@ -2347,12 +2351,10 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
           sx = s;
           sy = s;
         }
-        const x0 = ux === 0 ? -(fr.w / 2) * sx : ux === 1 ? -fr.w / 2 : fr.w / 2;
-        const y0 = uy === 0 ? -(fr.h / 2) * sy : uy === 1 ? -fr.h / 2 : fr.h / 2;
         if (sx !== drag.sx || sy !== drag.sy) {
           for (let k2 = 0; k2 < drag.indices.length; k2++) {
             const idx = drag.indices[k2];
-            const ns = transformShapeResize(drag.orig[k2], fr, x0, y0, sx, sy);
+            const ns = transformShapeResize(drag.orig[k2], fr, sx, sy, ux, uy);
             if (ns) doc.solids[idx] = ns;
           }
           drag.sx = sx;
