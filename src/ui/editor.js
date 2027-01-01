@@ -1,6 +1,6 @@
-// 地图编辑器：在画布上绘制矩形 / 椭圆 / 多边形 / 模型 / 橡皮擦，选择（框选、Ctrl 多选、整体拖动、复制粘贴），
-// 材质（暗 / 亮 15 种）、背景主题（暗 / 亮 8 种）、装饰模型（12 种，不碰撞）、地图尺寸档位，
-// 撤销重做，保存到本地（mapstore）、导出 / 导入 .json 文件、加载、删除、设为当前并使用。
+// 地图编辑器：在画布上绘制矩形 / 椭圆 / 多边形 / 模型 / 重生点 / 橡皮擦，选择（框选、Ctrl 多选、整体拖动、复制粘贴、
+// 8 方向手柄缩放与旋转），材质（暗 / 亮 23 种）、背景主题（8 种）、装饰模型（20 种，不碰撞）、地图尺寸档位，
+// 自定义重生点（自由击杀 / 组队战斗蓝队 / 红队），撤销重做，保存到本地（mapstore）、导出 / 导入 .json 文件、加载、删除、设为当前并使用。
 // 左侧栏只放「背景 / 材质 / 模型」三个入口，点击后在画布右侧展开素材抽屉。
 // 编辑器里的模型以 50% 透明度绘制（游戏地图内同样是 50%）；渲染直接复用 drawSolid / drawProp / drawBackdrop，所见即所得。
 import { clamp } from '../core/math.js';
@@ -8,10 +8,10 @@ import { MATERIALS, getMaterial } from '../game/materials.js';
 import { BACKGROUNDS, getBackground, normalizeBackground } from '../game/backgrounds.js';
 import { PROPS, getProp, DEFAULT_PROP } from '../game/props.js';
 import {
-  normalizeMapDef, createBlankMap, MIN_SHAPE_SIZE, MAX_SOLIDS, MAX_PROPS, MAX_POLY_POINTS,
+  normalizeMapDef, createBlankMap, MIN_SHAPE_SIZE, MAX_SOLIDS, MAX_PROPS, MAX_POLY_POINTS, MAX_SPAWNS,
   BUILTIN_ID, NAME_MAX, MAP_W, MAP_H, MAP_MIN_W, MAP_MIN_H, MAP_MAX_W, MAP_MAX_H, MAP_PRESETS,
 } from '../game/mapdef.js';
-import { solidContainsPoint, translateShape, shapeBounds, polygonArea } from '../game/geometry.js';
+import { solidContainsPoint, translateShape, shapeBounds, polygonArea, solidBounds, shapeCenter } from '../game/geometry.js';
 import { drawSolid, traceSolidPath } from '../render/solidart.js';
 import { createBackground, drawBackdrop } from '../render/background.js';
 import { drawProp, drawPropIcon, PROP_ALPHA } from '../render/propart.js';
@@ -28,27 +28,53 @@ const PASTE_STEP = 40; // Ctrl+V 每次粘贴的错开距离
 const BG_DRAW_TIME = 1.6; // 编辑器里模型 / 背景的静态动画时刻
 const BG_PICK_TIME = 1.2;
 const PROP_EDITOR_ALPHA = PROP_ALPHA; // 模型显示透明度（与游戏地图内一致，均为 50%）
+const ROT_SNAP = Math.PI / 12; // 旋转吸附步长：15°
+const HANDLE_HIT_PX = 9; // 缩放手柄命中半径（屏幕像素）
+const ROT_HIT_PX = 12; // 旋转手柄命中半径（屏幕像素）
+const ROT_HANDLE_PX = 26; // 旋转手柄离选框顶部的屏幕距离
+const SPAWN_HIT_PX = 13; // 重生点标记命中半径（屏幕像素）
+const SPAWN_MARK_H = 20; // 重生点标记圆点离地高度（屏幕像素）
+
+// 重生点三类：自由击杀 / 组队战斗蓝队 / 红队
+const SPAWN_KINDS = {
+  ffa: { id: 'ffa', name: '自由击杀', glyph: '自', color: '#5eead4' },
+  blue: { id: 'blue', name: '蓝队', glyph: '蓝', color: '#4da3ff' },
+  red: { id: 'red', name: '红队', glyph: '红', color: '#ff5e6e' },
+};
+const SPAWN_ORDER = ['ffa', 'blue', 'red'];
+// 8 个缩放手柄方向：[-1,-1] 左上 ... 顺时针
+const HANDLE_DIRS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+];
 
 // 左侧三个素材入口 → 右侧抽屉
 const PICKERS = {
   bg: { title: '背景主题', sub: '点击切换地图背景（暗色系 / 亮色系共 8 套，可撤销）' },
-  mat: { title: '材质', sub: '选择画笔材质（暗色 9 种 / 亮色 6 种）；选择工具下点选会把选中图形换成该材质' },
+  mat: { title: '材质', sub: '选择画笔材质（暗色 / 亮色共 23 种）；选择工具下点选会把选中图形换成该材质' },
   prop: { title: '装饰模型', sub: '选择后自动切到模型工具，点击画布放置（Shift 翻转）；以 50% 透明度显示，不参与碰撞' },
 };
 
-const TOOL_NAMES = { select: '选择', rect: '矩形', ellipse: '椭圆', poly: '多边形', prop: '模型', eraser: '橡皮擦' };
+const TOOL_NAMES = { select: '选择', rect: '矩形', ellipse: '椭圆', poly: '多边形', prop: '模型', spawn: '重生点', eraser: '橡皮擦' };
 const SHAPE_NAMES = { rect: '矩形', ellipse: '椭圆', poly: '多边形' };
 const TOOL_TIPS = {
-  select: '点选 / 拖动对象，空白处拖框多选，Ctrl+左键加减选；F 翻转模型；右键拖动平移。',
+  select: '点选 / 拖动对象，空白处拖框多选，Ctrl+左键加减选；选中后拖 8 个手柄缩放、拖顶部圆柄旋转（[ ] 旋转 15°，Shift 90°）；F 翻转模型；右键拖动平移。',
   rect: '按住左键拖出矩形（Shift 正方形）。',
   ellipse: '按住左键拖出外接矩形得到椭圆（Shift 正圆）。',
   poly: '逐点左键添加；点起点 / 双击 / 回车闭合；右键或 Backspace 退一点；Esc 取消。',
   prop: '左键放置模型（Shift 翻转，半透明显示）；点击左侧「模型」换类型。',
-  eraser: '点中或按住划过图形 / 模型即可删除（可撤销）。',
+  spawn: '先在左侧选「自由击杀 / 蓝队 / 红队」，再点击画布放置重生点；可拖动标记调整位置。',
+  eraser: '点中或按住划过图形 / 模型 / 重生点即可删除（可撤销）。',
 };
 const TOOL_BY_KEY = {
-  Digit1: 'select', Digit2: 'rect', Digit3: 'ellipse', Digit4: 'poly', Digit5: 'eraser', Digit6: 'prop',
-  Numpad1: 'select', Numpad2: 'rect', Numpad3: 'ellipse', Numpad4: 'poly', Numpad5: 'eraser', Numpad6: 'prop',
+  Digit1: 'select', Digit2: 'rect', Digit3: 'ellipse', Digit4: 'poly', Digit5: 'eraser', Digit6: 'prop', Digit7: 'spawn',
+  Numpad1: 'select', Numpad2: 'rect', Numpad3: 'ellipse', Numpad4: 'poly', Numpad5: 'eraser', Numpad6: 'prop', Numpad7: 'spawn',
 };
 const PAN_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 const PAN_SET = new Set(PAN_CODES);
@@ -73,6 +99,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     use: document.getElementById('ed-use'),
     home: document.getElementById('ed-home'),
     tools: document.getElementById('ed-tools'),
+    spawnKinds: document.getElementById('ed-spawn-kinds'),
     mats: document.getElementById('ed-mats'),
     bgs: document.getElementById('ed-bgs'),
     props: document.getElementById('ed-props'),
@@ -101,15 +128,23 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     drawerClose: document.getElementById('ed-drawer-close'),
   };
   const drawerPanes = el.drawer ? [...el.drawer.querySelectorAll('[data-pane]')] : [];
+  const darkMats = MATERIALS.filter((m) => (m.tone || 'dark') === 'dark').length;
+  const lightMats = MATERIALS.filter((m) => m.tone === 'light').length;
+  PICKERS.mat.sub = `选择画笔材质（暗色 ${darkMats} 种 / 亮色 ${lightMats} 种，共 ${MATERIALS.length} 种）；选择工具下点选会把选中图形换成该材质`;
+  PICKERS.prop.sub = `选择后自动切到模型工具，点击画布放置（Shift 翻转）；共 ${PROPS.length} 种，以 50% 透明度显示，不参与碰撞`;
 
   // ---------- 状态 ----------
   let isOpen = false;
-  let doc = null; // { id, name, w, h, bg, solids, props }
+  let doc = null; // { id, name, w, h, bg, solids, props, spawns }
   let savedSig = '';
   let selected = []; // 选中的图形索引（升序，可多选）
   let selProps = []; // 选中的模型索引（升序）
+  let selSpawn = null; // 选中的重生点 { kind:'ffa'|'blue'|'red', index }
+  let spawnKind = 'ffa'; // 重生点工具当前放置的类型
   let hover = -1;
   let hoverProp = -1;
+  let hoverHandle = null; // 悬停在缩放 / 旋转手柄上：{ type:'resize', dir:[ux,uy] } | { type:'rotate' }
+  let hoverSpawn = null; // 悬停在重生点标记上：{ kind, index }
   let tool = 'select';
   let mat = 'stone';
   let propType = DEFAULT_PROP;
@@ -161,12 +196,17 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (!doc) {
       selected = [];
       selProps = [];
+      selSpawn = null;
       return;
     }
     const n = doc.solids.length;
     selected = [...new Set(selected)].filter((i) => Number.isInteger(i) && i >= 0 && i < n).sort((a, b) => a - b);
     const pn = doc.props.length;
     selProps = [...new Set(selProps)].filter((i) => Number.isInteger(i) && i >= 0 && i < pn).sort((a, b) => a - b);
+    if (selSpawn) {
+      const arr = doc.spawns && doc.spawns[selSpawn.kind];
+      if (!arr || selSpawn.index < 0 || selSpawn.index >= arr.length) selSpawn = null;
+    }
   }
   function isSelected(i) {
     return selected.includes(i);
@@ -176,6 +216,10 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   }
   function totalSelected() {
     return selected.length + selProps.length;
+  }
+  function totalSpawns(spawns = doc && doc.spawns) {
+    if (!spawns) return 0;
+    return (spawns.ffa ? spawns.ffa.length : 0) + (spawns.blue ? spawns.blue.length : 0) + (spawns.red ? spawns.red.length : 0);
   }
   // 模型的包围盒（(x,y) 为底部落地点，向上为负 y）
   function propBounds(p) {
@@ -213,17 +257,240 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     return b.x >= x0 - 0.01 && b.y >= y0 - 0.01 && b.x + b.w <= x1 + 0.01 && b.y + b.h <= y1 + 0.01;
   }
 
+  // ---------- 旋转 / 缩放 / 重生点辅助 ----------
+  function rotPt(x, y, cx, cy, ang) {
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const dx = x - cx;
+    const dy = y - cy;
+    return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
+  }
+
+  // 选中对象的变换框：单选矩形 / 椭圆时贴合其自身朝向（可绕自身旋转轴缩放），其余用世界轴对齐包围盒
+  function selFrame() {
+    if (!doc) return null;
+    cleanSelection();
+    if (selected.length === 0) return null;
+    if (selected.length === 1) {
+      const s = doc.solids[selected[0]];
+      if (!s) return null;
+      if (s.shape === 'ellipse') return { cx: s.cx, cy: s.cy, rot: s.rot || 0, w: s.rx * 2, h: s.ry * 2 };
+      if (s.shape === 'poly') {
+        const b = shapeBounds(s);
+        return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rot: 0, w: b.w, h: b.h };
+      }
+      return { cx: s.x + s.w / 2, cy: s.y + s.h / 2, rot: s.rot || 0, w: s.w, h: s.h };
+    }
+    const boxes = [];
+    for (const i of selected) if (doc.solids[i]) boxes.push(shapeBounds(doc.solids[i]));
+    const b = unionBoxes(boxes);
+    if (!b) return null;
+    return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rot: 0, w: b.w, h: b.h };
+  }
+  function frameWorld(frame, lx, ly) {
+    if (!frame.rot) return { x: frame.cx + lx, y: frame.cy + ly };
+    const c = Math.cos(frame.rot);
+    const s = Math.sin(frame.rot);
+    return { x: frame.cx + lx * c - ly * s, y: frame.cy + lx * s + ly * c };
+  }
+  function frameLocal(frame, wx, wy) {
+    const dx = wx - frame.cx;
+    const dy = wy - frame.cy;
+    if (!frame.rot) return { x: dx, y: dy };
+    const c = Math.cos(-frame.rot);
+    const s = Math.sin(-frame.rot);
+    return { x: dx * c - dy * s, y: dx * s + dy * c };
+  }
+  function resizeHandles(frame) {
+    if (!frame) return [];
+    const out = [];
+    for (const [ux, uy] of HANDLE_DIRS) {
+      const p = frameWorld(frame, (ux * frame.w) / 2, (uy * frame.h) / 2);
+      out.push({ ux, uy, x: p.x, y: p.y });
+    }
+    return out;
+  }
+  function rotateHandle(frame) {
+    if (!frame) return null;
+    const off = frame.h / 2 + ROT_HANDLE_PX / cam.zoom;
+    return frameWorld(frame, 0, -off);
+  }
+  // 屏幕空间命中测试：旋转手柄 / 8 个缩放手柄
+  function hitHandle(m) {
+    if (tool !== 'select') return null;
+    const frame = selFrame();
+    if (!frame) return null;
+    const rh = rotateHandle(frame);
+    if (rh) {
+      const sp = toScreen(rh.x, rh.y);
+      if (Math.hypot(sp.x - m.sx, sp.y - m.sy) <= ROT_HIT_PX) return { type: 'rotate' };
+    }
+    for (const h of resizeHandles(frame)) {
+      const sp = toScreen(h.x, h.y);
+      if (Math.hypot(sp.x - m.sx, sp.y - m.sy) <= HANDLE_HIT_PX) return { type: 'resize', dir: [h.ux, h.uy] };
+    }
+    return null;
+  }
+  function resizeCursorFor(dir, rot) {
+    const a = Math.atan2(dir[1], dir[0]) + rot;
+    let deg = ((a * 180) / Math.PI) % 180;
+    if (deg < 0) deg += 180;
+    if (deg < 22.5 || deg >= 157.5) return 'ew-resize';
+    if (deg < 67.5) return 'nwse-resize';
+    if (deg < 112.5) return 'ns-resize';
+    return 'nesw-resize';
+  }
+
+  // 重生点标记（画在离地 SPAWN_MARK_H 屏幕像素处）
+  function spawnMarker(point) {
+    return { x: point.x, y: point.y - SPAWN_MARK_H / cam.zoom };
+  }
+  function pickSpawn(wx, wy) {
+    if (!doc || !doc.spawns) return null;
+    let best = null;
+    let bestD = Infinity;
+    for (const kind of SPAWN_ORDER) {
+      const list = doc.spawns[kind] || [];
+      for (let i = 0; i < list.length; i++) {
+        const p = spawnMarker(list[i]);
+        const d = Math.hypot(p.x - wx, p.y - wy);
+        if (d <= SPAWN_HIT_PX / cam.zoom && d < bestD) {
+          bestD = d;
+          best = { kind, index: i };
+        }
+      }
+    }
+    return best;
+  }
+
+  function transformShapeResize(shape, frame, x0, y0, sx, sy) {
+    const copy = JSON.parse(JSON.stringify(shape));
+    const mapPt = (px, py) => {
+      const l = frameLocal(frame, px, py);
+      const nx = x0 + (l.x + frame.w / 2) * sx;
+      const ny = y0 + (l.y + frame.h / 2) * sy;
+      return frameWorld(frame, nx, ny);
+    };
+    const type = copy.shape || 'rect';
+    if (type === 'poly') {
+      for (const p of copy.points) {
+        const q = mapPt(p.x, p.y);
+        p.x = q.x;
+        p.y = q.y;
+      }
+      return copy;
+    }
+    const rel = (copy.rot || 0) - frame.rot;
+    const c = Math.cos(rel);
+    const s = Math.sin(rel);
+    const fx = Math.hypot(sx * c, sy * s);
+    const fy = Math.hypot(-sx * s, sy * c);
+    if (type === 'ellipse') {
+      const cen = mapPt(copy.cx, copy.cy);
+      const rx = copy.rx * fx;
+      const ry = copy.ry * fy;
+      copy.cx = cen.x;
+      copy.cy = cen.y;
+      copy.rx = rx;
+      copy.ry = ry;
+      copy.x = cen.x - rx;
+      copy.y = cen.y - ry;
+      copy.w = rx * 2;
+      copy.h = ry * 2;
+      return copy;
+    }
+    const cen = mapPt(copy.x + copy.w / 2, copy.y + copy.h / 2);
+    const w = copy.w * fx;
+    const h = copy.h * fy;
+    copy.x = cen.x - w / 2;
+    copy.y = cen.y - h / 2;
+    copy.w = w;
+    copy.h = h;
+    return copy;
+  }
+
+  function transformShapeRotate(shape, pivot, delta) {
+    const copy = JSON.parse(JSON.stringify(shape));
+    const type = copy.shape || 'rect';
+    if (type === 'poly') {
+      for (const p of copy.points) {
+        const q = rotPt(p.x, p.y, pivot.x, pivot.y, delta);
+        p.x = q.x;
+        p.y = q.y;
+      }
+      return copy;
+    }
+    let cx;
+    let cy;
+    if (type === 'ellipse') {
+      cx = copy.cx;
+      cy = copy.cy;
+    } else {
+      cx = copy.x + copy.w / 2;
+      cy = copy.y + copy.h / 2;
+    }
+    const q = rotPt(cx, cy, pivot.x, pivot.y, delta);
+    copy.rot = (copy.rot || 0) + delta;
+    if (type === 'ellipse') {
+      copy.cx = q.x;
+      copy.cy = q.y;
+      copy.x = q.x - copy.rx;
+      copy.y = q.y - copy.ry;
+    } else {
+      copy.x = q.x - copy.w / 2;
+      copy.y = q.y - copy.h / 2;
+    }
+    return copy;
+  }
+
+  function addSpawn(kind, wx, wy) {
+    if (!doc) return null;
+    if (!SPAWN_KINDS[kind]) kind = 'ffa';
+    if (!doc.spawns) doc.spawns = { ffa: [], blue: [], red: [] };
+    const list = doc.spawns[kind] || (doc.spawns[kind] = []);
+    const p = { x: clamp(snapV(wx), 0, doc.w), y: clamp(snapV(wy), 0, doc.h) };
+    const near = list.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 14);
+    if (near >= 0) {
+      selSpawn = { kind, index: near };
+      toast(`${SPAWN_KINDS[kind].name}重生点已在这个位置`);
+      updateUI();
+      scheduleDraw();
+      return null;
+    }
+    if (list.length >= MAX_SPAWNS) {
+      toast(`${SPAWN_KINDS[kind].name}重生点最多 ${MAX_SPAWNS} 个`);
+      scheduleDraw();
+      return null;
+    }
+    list.push(p);
+    selSpawn = { kind, index: list.length - 1 };
+    selected = [];
+    selProps = [];
+    commit();
+    return selSpawn;
+  }
+  function removeSpawn(kind, index) {
+    const list = doc && doc.spawns && doc.spawns[kind];
+    if (!list || index < 0 || index >= list.length) return false;
+    list.splice(index, 1);
+    if (selSpawn && selSpawn.kind === kind) {
+      if (selSpawn.index === index) selSpawn = null;
+      else if (selSpawn.index > index) selSpawn.index--;
+    }
+    return true;
+  }
+
   // ---------- 文档 / 历史 ----------
-  // 文档签名：名称 + 背景 + 图形 + 模型（尺寸变化也会体现在图形/模型坐标外，另加 w/h）
+  // 文档签名：名称 + 背景 + 图形 + 模型 + 重生点（尺寸变化也会体现在图形/模型坐标外，另加 w/h）
   function sig() {
-    return JSON.stringify({ name: doc.name, w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props });
+    return JSON.stringify({ name: doc.name, w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props, spawns: doc.spawns });
   }
   function isDirty() {
     return !!doc && (doc.id === null || sig() !== savedSig);
   }
-  // 历史快照：图形 + 模型 + 背景（尺寸改动随图形/模型一起快照）
+  // 历史快照：图形 + 模型 + 重生点 + 背景（尺寸改动随图形/模型一起快照）
   function cloneState() {
-    return JSON.parse(JSON.stringify({ w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props }));
+    return JSON.parse(JSON.stringify({ w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props, spawns: doc.spawns }));
   }
   function applyState(s) {
     doc.w = s.w;
@@ -231,6 +498,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     doc.bg = s.bg;
     doc.solids = JSON.parse(JSON.stringify(s.solids));
     doc.props = JSON.parse(JSON.stringify(s.props));
+    doc.spawns = JSON.parse(JSON.stringify(s.spawns || { ffa: [], blue: [], red: [] }));
   }
   function resetHistory() {
     history = [cloneState()];
@@ -266,8 +534,11 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   function afterHistoryJump() {
     selected = [];
     selProps = [];
+    selSpawn = null;
     hover = -1;
     hoverProp = -1;
+    hoverHandle = null;
+    hoverSpawn = null;
     poly = null;
     drag = null;
     syncSizeUI();
@@ -296,6 +567,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     doc.solids.push(s);
     selected = [doc.solids.length - 1];
     selProps = [];
+    selSpawn = null;
     hover = -1;
     commit();
     return true;
@@ -314,6 +586,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     doc.props.push({ type, x, y, flip: !!flip });
     selProps = [doc.props.length - 1];
     selected = [];
+    selSpawn = null;
     hoverProp = doc.props.length - 1;
     hover = -1;
     commit();
@@ -322,19 +595,26 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   function deleteSelected() {
     if (!doc) return;
     cleanSelection();
-    if (totalSelected() === 0) return;
-    if (selected.length > 0) {
+    const hadShapes = selected.length > 0;
+    const hadProps = selProps.length > 0;
+    const hadSpawn = !!selSpawn;
+    if (!hadShapes && !hadProps && !hadSpawn) return;
+    if (hadSpawn) removeSpawn(selSpawn.kind, selSpawn.index);
+    if (hadShapes) {
       const gone = new Set(selected);
       doc.solids = doc.solids.filter((_, i) => !gone.has(i));
     }
-    if (selProps.length > 0) {
+    if (hadProps) {
       const goneP = new Set(selProps);
       doc.props = doc.props.filter((_, i) => !goneP.has(i));
     }
     selected = [];
     selProps = [];
+    selSpawn = null;
     hover = -1;
     hoverProp = -1;
+    hoverHandle = null;
+    hoverSpawn = null;
     commit();
   }
 
@@ -348,12 +628,16 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       bg: d.bg,
       solids: d.solids,
       props: d.props,
+      spawns: JSON.parse(JSON.stringify(d.spawns)),
     };
     savedSig = doc.id ? sig() : '';
     selected = [];
     selProps = [];
+    selSpawn = null;
     hover = -1;
     hoverProp = -1;
+    hoverHandle = null;
+    hoverSpawn = null;
     poly = null;
     drag = null;
     clipboard = null;
@@ -496,16 +780,17 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       b.textContent = m.name;
       b.title = m.name;
       head.appendChild(b);
-      if (m.id === BUILTIN_ID) head.appendChild(badge('内置', 'builtin'));
+      if (m.builtin) head.appendChild(badge('内置', 'builtin'));
       if (editing) head.appendChild(badge('编辑中', 'edit'));
       if (currentId === m.id) head.appendChild(badge('当前', ''));
 
       const meta = document.createElement('div');
       meta.className = 'ed-map-meta';
       const bgName = getBackground(m.bg).name;
+      const spN = totalSpawns(m.spawns);
       meta.textContent =
-        `${m.w}×${m.h} · ${m.solids.length} 图形 · ${(m.props || []).length} 模型 · ${bgName}` +
-        (m.id === BUILTIN_ID ? '' : ` · ${fmtTime(m.updatedAt)}`);
+        `${m.w}×${m.h} · ${m.solids.length} 图形 · ${(m.props || []).length} 模型 · ${spN} 重生点 · ${bgName}` +
+        (m.builtin ? '' : ` · ${fmtTime(m.updatedAt)}`);
 
       const actions = document.createElement('div');
       actions.className = 'ed-map-actions';
@@ -535,7 +820,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       });
 
       actions.append(btnLoad, btnUse);
-      if (m.id !== BUILTIN_ID) {
+      if (!m.builtin) {
         const btnDel = document.createElement('button');
         btnDel.type = 'button';
         btnDel.className = 'ed-mini danger';
@@ -695,10 +980,10 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   function updateTip() {
     if (!el.tip) return;
     const cur = getProp(propType) || getProp(DEFAULT_PROP);
-    const extra = tool === 'prop' ? `当前模型：<b>${cur.name}</b> · ` : '';
+    const extra = tool === 'prop' ? `当前模型：<b>${cur.name}</b> · ` : tool === 'spawn' ? `当前类型：<b>${SPAWN_KINDS[spawnKind].name}</b> · ` : '';
     el.tip.innerHTML =
       `<b>${TOOL_NAMES[tool]}</b> ${TOOL_TIPS[tool]}<br/>` +
-      `<span class="ed-tip-keys">${extra}1-6 切工具 · WASD / 右键平移 · 滚轮缩放 · 吸附 ${GRID}px · Ctrl+Z / Y 撤销重做</span>`;
+      `<span class="ed-tip-keys">${extra}1-7 切工具 · WASD / 右键平移 · 滚轮缩放 · 吸附 ${GRID}px · Ctrl+Z / Y 撤销重做</span>`;
   }
 
   function updateUI() {
@@ -707,10 +992,11 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     updatePickers();
     // 保存状态
     const dirty = isDirty();
+    const builtinDoc = !!doc.id && store.isBuiltinId(doc.id);
     if (dirty) {
       el.dirty.textContent = '未保存';
       el.dirty.classList.add('on');
-    } else if (doc.id === BUILTIN_ID) {
+    } else if (builtinDoc) {
       el.dirty.textContent = '内置地图';
       el.dirty.classList.remove('on');
     } else {
@@ -719,10 +1005,15 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     }
     el.undo.disabled = hIndex <= 0;
     el.redo.disabled = hIndex >= history.length - 1;
-    el.del.disabled = totalSelected() === 0;
+    el.del.disabled = totalSelected() === 0 && !selSpawn;
 
     for (const b of el.tools.querySelectorAll('.ed-tool')) {
       b.classList.toggle('active', b.dataset.tool === tool);
+    }
+    if (el.spawnKinds) {
+      for (const b of el.spawnKinds.querySelectorAll('.ed-spawn-kind')) {
+        b.classList.toggle('active', b.dataset.spawnKind === spawnKind);
+      }
     }
     for (const b of el.mats.querySelectorAll('.ed-mat')) {
       b.classList.toggle('active', b.dataset.mat === mat);
@@ -739,12 +1030,20 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     }
 
     // 状态栏信息
-    if (poly) {
+    if (drag && drag.label) {
+      el.info.textContent = drag.label;
+    } else if (poly) {
       el.info.textContent = `多边形：已加 ${poly.points.length} 个点（回车 / 双击 / 点起点闭合，Esc 取消）`;
+    } else if (selSpawn) {
+      const meta = SPAWN_KINDS[selSpawn.kind];
+      const arr = doc.spawns[selSpawn.kind] || [];
+      const pt = arr[selSpawn.index] || { x: 0, y: 0 };
+      el.info.textContent = `已选：${meta.name}重生点（${Math.round(pt.x)}, ${Math.round(pt.y)}）· 拖动移动 / 方向键微调 / Delete 删除 · 该类共 ${arr.length} 个`;
     } else if (totalSelected() === 1 && selected.length === 1) {
       const s = doc.solids[selected[0]];
       const b = shapeBounds(s);
-      el.info.textContent = `已选：${SHAPE_NAMES[s.shape || 'rect']} · ${getMaterial(s.mat).name} · ${Math.round(b.w)}×${Math.round(b.h)}`;
+      const rot = s.rot ? ` · 旋转 ${Math.round((s.rot * 180) / Math.PI)}°` : '';
+      el.info.textContent = `已选：${SHAPE_NAMES[s.shape || 'rect']} · ${getMaterial(s.mat).name} · ${Math.round(b.w)}×${Math.round(b.h)}${rot} · 拖手柄缩放 / 圆柄旋转`;
     } else if (totalSelected() === 1 && selProps.length === 1) {
       const pr = doc.props[selProps[0]];
       const d = getProp(pr.type);
@@ -754,22 +1053,34 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       const parts = [];
       if (selected.length) parts.push(`图形 ${selected.length}`);
       if (selProps.length) parts.push(`模型 ${selProps.length}`);
+      const rot = selected.length ? ' · 可拖手柄缩放 / 圆柄旋转（只作用于图形）' : '（可一起拖动）';
       el.info.textContent = b
-        ? `已选 ${totalSelected()} 个对象（${parts.join(' + ')}）· 包围盒 ${Math.round(b.w)}×${Math.round(b.h)}（可一起拖动）`
+        ? `已选 ${totalSelected()} 个对象（${parts.join(' + ')}）· 包围盒 ${Math.round(b.w)}×${Math.round(b.h)}${rot}`
         : `已选 ${totalSelected()} 个对象`;
     } else {
-      el.info.textContent = `未选中 · ${doc.solids.length} 图形 · ${doc.props.length} 模型 · 背景 ${getBackground(doc.bg).name}`;
+      el.info.textContent = `未选中 · ${doc.solids.length} 图形 · ${doc.props.length} 模型 · ${totalSpawns()} 重生点 · 背景 ${getBackground(doc.bg).name}`;
     }
 
     // 光标
     let cursor = 'crosshair';
-    if (drag && (drag.type === 'pan' || drag.type === 'rpan' || drag.type === 'move')) {
+    if (drag && (drag.type === 'pan' || drag.type === 'rpan' || drag.type === 'move' || drag.type === 'spawnMove')) {
       cursor = drag.type === 'rpan' && !drag.moved ? 'default' : 'grabbing';
+    } else if (drag && drag.type === 'resize') {
+      cursor = resizeCursorFor(drag.dir, drag.frame ? drag.frame.rot : 0);
+    } else if (drag && drag.type === 'rotate') {
+      cursor = 'grabbing';
     } else if (tool === 'select') {
-      cursor = hover >= 0 || hoverProp >= 0 ? 'move' : 'default';
+      const fr = selFrame();
+      if (hoverHandle) {
+        cursor = hoverHandle.type === 'rotate' ? 'grab' : resizeCursorFor(hoverHandle.dir, fr ? fr.rot : 0);
+      } else if (hoverSpawn) {
+        cursor = 'move';
+      } else {
+        cursor = hover >= 0 || hoverProp >= 0 ? 'move' : 'default';
+      }
     } else if (tool === 'eraser') {
       cursor = 'pointer';
-    } else if (tool === 'prop') {
+    } else if (tool === 'prop' || tool === 'spawn') {
       cursor = 'copy';
     }
     canvas.style.cursor = cursor;
@@ -874,6 +1185,18 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       p.x = clamp(p.x, 0, w);
       p.y = clamp(p.y, 0, h);
     }
+    // 重生点超出新边界的移除
+    let droppedSpawns = 0;
+    if (doc.spawns) {
+      for (const kind of SPAWN_ORDER) {
+        const arr = doc.spawns[kind];
+        if (!arr) continue;
+        const kept = arr.filter((pt) => pt.x >= 0 && pt.x <= w && pt.y >= 0 && pt.y <= h);
+        droppedSpawns += arr.length - kept.length;
+        doc.spawns[kind] = kept;
+      }
+    }
+    cleanSelection();
     let out = 0;
     for (const s of doc.solids) {
       if (s.x + s.w > w + 1 || s.y + s.h > h + 1) out++;
@@ -882,8 +1205,10 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     commit();
     if (atFit) fitView();
     else scheduleDraw();
-    if (out > 0) toast(`地图尺寸已改为 ${w}×${h}，有 ${out} 个图形超出新边界`);
-    else toast(`地图尺寸已改为 ${w}×${h}`);
+    let msg = `地图尺寸已改为 ${w}×${h}`;
+    if (out > 0) msg += `，有 ${out} 个图形超出新边界`;
+    if (droppedSpawns > 0) msg += `，移除 ${droppedSpawns} 个界外重生点`;
+    toast(msg);
   }
 
   // ---------- 材质色板（暗色 / 亮色分组） ----------
@@ -1105,6 +1430,140 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     ctx.restore();
   }
 
+  // 变换框：贴合选中图形朝向的虚线框 + 8 个缩放手柄 + 顶部旋转圆柄
+  function drawTransformUI(frame, k) {
+    const corners = [
+      frameWorld(frame, -frame.w / 2, -frame.h / 2),
+      frameWorld(frame, frame.w / 2, -frame.h / 2),
+      frameWorld(frame, frame.w / 2, frame.h / 2),
+      frameWorld(frame, -frame.w / 2, frame.h / 2),
+    ];
+    const topMid = frameWorld(frame, 0, -frame.h / 2);
+    const rh = rotateHandle(frame);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,209,102,0.9)';
+    ctx.lineWidth = 1.3 / k;
+    ctx.setLineDash([6 / k, 4 / k]);
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y);
+    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 旋转手柄连线
+    ctx.strokeStyle = 'rgba(255,209,102,0.85)';
+    ctx.lineWidth = 1.4 / k;
+    ctx.beginPath();
+    ctx.moveTo(topMid.x, topMid.y);
+    ctx.lineTo(rh.x, rh.y);
+    ctx.stroke();
+    // 旋转圆柄
+    const rotActive = (drag && drag.type === 'rotate') || (!drag && hoverHandle && hoverHandle.type === 'rotate');
+    ctx.beginPath();
+    ctx.arc(rh.x, rh.y, (rotActive ? 7 : 6) / k, 0, Math.PI * 2);
+    ctx.fillStyle = rotActive ? '#fff2c2' : '#ffd166';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(7,11,24,0.9)';
+    ctx.lineWidth = 1.4 / k;
+    ctx.stroke();
+    // 圆柄内的小旋转弧线
+    ctx.beginPath();
+    ctx.arc(rh.x, rh.y, 3.2 / k, -Math.PI * 0.75, Math.PI * 0.55);
+    ctx.strokeStyle = 'rgba(20,26,46,0.85)';
+    ctx.lineWidth = 1.3 / k;
+    ctx.stroke();
+    // 8 个缩放手柄
+    for (const h of resizeHandles(frame)) {
+      const active =
+        (drag && drag.type === 'resize' && drag.dir[0] === h.ux && drag.dir[1] === h.uy) ||
+        (!drag && hoverHandle && hoverHandle.type === 'resize' && hoverHandle.dir[0] === h.ux && hoverHandle.dir[1] === h.uy);
+      const hs = (active ? 5.5 : 4.5) / k;
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(frame.rot || 0);
+      ctx.fillStyle = active ? '#fff2c2' : '#ffd166';
+      ctx.strokeStyle = 'rgba(7,11,24,0.9)';
+      ctx.lineWidth = 1.3 / k;
+      ctx.beginPath();
+      ctx.rect(-hs, -hs, hs * 2, hs * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 重生点标记：自由击杀 / 蓝队 / 红队
+  function drawSpawnMarker(point, kind, { selected = false, hovered = false, ghost = false, dragging = false } = {}) {
+    const k = cam.zoom;
+    const meta = SPAWN_KINDS[kind] || SPAWN_KINDS.ffa;
+    const mk = spawnMarker(point);
+    const r = 9 / k;
+    const kill = tool === 'eraser' && (hovered || ghost);
+    const accent = kill ? '#ff5d70' : meta.color;
+    ctx.save();
+    if (ghost) ctx.globalAlpha = 0.78;
+    // 引线 + 落点椭圆
+    if (!ghost) {
+      ctx.globalAlpha *= selected || hovered || dragging ? 0.95 : 0.55;
+      ctx.strokeStyle = selected ? '#ffd166' : accent;
+      ctx.lineWidth = 1.5 / k;
+      ctx.beginPath();
+      ctx.moveTo(point.x, point.y);
+      ctx.lineTo(mk.x, mk.y + r);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(point.x, point.y, 5 / k, 2.2 / k, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = ghost ? 0.78 : 1;
+    }
+    // 圆底
+    ctx.beginPath();
+    ctx.arc(mk.x, mk.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = kill && hovered ? 'rgba(60,14,22,0.92)' : 'rgba(7,11,24,0.85)';
+    ctx.fill();
+    ctx.strokeStyle = selected ? '#ffd166' : accent;
+    ctx.lineWidth = (selected ? 2.4 : 1.9) / k;
+    if (ghost) ctx.setLineDash([4 / k, 3 / k]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (selected) {
+      ctx.beginPath();
+      ctx.arc(mk.x, mk.y, r + 4 / k, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,209,102,0.75)';
+      ctx.lineWidth = 1.2 / k;
+      ctx.setLineDash([3 / k, 3 / k]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // 字形
+    ctx.fillStyle = kill && hovered ? '#ffd9de' : accent;
+    ctx.font = `700 ${11 / k}px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(meta.glyph, mk.x, mk.y + 0.6 / k);
+    ctx.restore();
+  }
+
+  function drawSpawns() {
+    if (!doc || !doc.spawns) return;
+    const k = cam.zoom;
+    const pad = 40 / k;
+    for (const kind of SPAWN_ORDER) {
+      const list = doc.spawns[kind] || [];
+      for (let i = 0; i < list.length; i++) {
+        const pt = list[i];
+        const mk = spawnMarker(pt);
+        if (mk.x < cam.x - cw / (2 * k) - pad || mk.x > cam.x + cw / (2 * k) + pad) continue;
+        if (mk.y < cam.y - ch / (2 * k) - pad || mk.y > cam.y + ch / (2 * k) + pad) continue;
+        const selected = !!selSpawn && selSpawn.kind === kind && selSpawn.index === i;
+        const hovered = !!hoverSpawn && hoverSpawn.kind === kind && hoverSpawn.index === i;
+        const dragging = !!drag && drag.type === 'spawnMove' && drag.kind === kind && drag.index === i;
+        drawSpawnMarker(pt, kind, { selected, hovered, ghost: false, dragging });
+      }
+    }
+  }
+
   function draw() {
     needsDraw = false;
     if (!isOpen || !doc || cw <= 0 || ch <= 0) return;
@@ -1175,7 +1634,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       );
     }
 
-    // 选中轮廓（支持多选）+ 包围盒角点
+    // 选中轮廓（支持多选）
     cleanSelection();
     if (totalSelected() > 0) {
       for (const i of selected) {
@@ -1185,32 +1644,20 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         strokeShape(s, '#ffd166', 2.2, [6, 4]);
       }
       const b = selectionBounds();
-      if (b) {
-        if (totalSelected() > 1) {
-          const pad = 5 / k;
-          ctx.save();
-          ctx.strokeStyle = 'rgba(255,209,102,0.55)';
-          ctx.lineWidth = 1.2 / k;
-          ctx.setLineDash([5 / k, 4 / k]);
-          ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
-          ctx.restore();
-        }
-        const hs = 4 / k;
-        ctx.fillStyle = '#ffd166';
-        ctx.strokeStyle = 'rgba(7,11,24,0.9)';
+      if (b && totalSelected() > 1) {
+        const pad = 5 / k;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,209,102,0.55)';
         ctx.lineWidth = 1.2 / k;
-        for (const [px, py] of [
-          [b.x, b.y],
-          [b.x + b.w, b.y],
-          [b.x, b.y + b.h],
-          [b.x + b.w, b.y + b.h],
-        ]) {
-          ctx.beginPath();
-          ctx.rect(px - hs, py - hs, hs * 2, hs * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
+        ctx.setLineDash([5 / k, 4 / k]);
+        ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+        ctx.restore();
       }
+    }
+    // 变换框：8 方向缩放手柄 + 顶部旋转圆柄（有选中的图形时）
+    if (tool === 'select' && selected.length > 0) {
+      const frame = selFrame();
+      if (frame) drawTransformUI(frame, k);
     }
 
     // 选中的模型轮廓
@@ -1220,6 +1667,25 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       const b = propBounds(pr);
       drawPropBox(b, 'rgba(255,209,102,0.30)', 6, null);
       drawPropBox(b, '#ffd166', 2.2, [6, 4]);
+    }
+
+    // 重生点标记（自由击杀 / 蓝队 / 红队）
+    drawSpawns();
+
+    // 重生点工具的放置预览
+    if (tool === 'spawn' && !drag && mouseInside) {
+      const p = snapPoint(mouseWX, mouseWY);
+      drawSpawnMarker(p, spawnKind, { ghost: true });
+      ctx.save();
+      ctx.strokeStyle = SPAWN_KINDS[spawnKind].color;
+      ctx.lineWidth = 1.4 / k;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 7 / k, p.y);
+      ctx.lineTo(p.x + 7 / k, p.y);
+      ctx.moveTo(p.x, p.y - 7 / k);
+      ctx.lineTo(p.x, p.y + 7 / k);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 模型工具的放置预览（按住 Shift 为水平翻转）
@@ -1317,6 +1783,14 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   }
 
   function eraseAt(wx, wy) {
+    // 重生点标记画在最上层，优先擦除
+    const sp = pickSpawn(wx, wy);
+    if (sp) {
+      removeSpawn(sp.kind, sp.index);
+      selSpawn = null;
+      hoverSpawn = null;
+      return true;
+    }
     const pi = pickProp(wx, wy);
     if (pi >= 0) {
       doc.props.splice(pi, 1);
@@ -1511,6 +1985,88 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     };
   }
 
+  // 拖动重生点标记
+  function startSpawnDrag(sp, m) {
+    const arr = doc.spawns && doc.spawns[sp.kind];
+    const pt = arr && arr[sp.index];
+    if (!pt) return false;
+    selSpawn = { kind: sp.kind, index: sp.index };
+    selected = [];
+    selProps = [];
+    drag = {
+      type: 'spawnMove',
+      button: 0,
+      kind: sp.kind,
+      index: sp.index,
+      orig: { x: pt.x, y: pt.y },
+      startWX: m.wx,
+      startWY: m.wy,
+      moved: false,
+      label: `${SPAWN_KINDS[sp.kind].name}重生点：${Math.round(pt.x)}, ${Math.round(pt.y)}（拖动调整，Esc 取消）`,
+    };
+    return true;
+  }
+
+  // 拖动 8 方向手柄缩放
+  function startResizeDrag(dir, m) {
+    cleanSelection();
+    const frame = selFrame();
+    if (!frame || selected.length === 0) return false;
+    drag = {
+      type: 'resize',
+      button: 0,
+      dir: dir.slice(),
+      frame,
+      indices: selected.slice(),
+      orig: selected.map((i) => JSON.parse(JSON.stringify(doc.solids[i]))),
+      sx: 1,
+      sy: 1,
+      moved: false,
+      label: `缩放：${Math.round(frame.w)} × ${Math.round(frame.h)}（Shift 等比，Alt 自由）`,
+    };
+    return true;
+  }
+
+  // 拖动顶部圆柄旋转
+  function startRotateDrag(m) {
+    cleanSelection();
+    const frame = selFrame();
+    if (!frame || selected.length === 0) return false;
+    drag = {
+      type: 'rotate',
+      button: 0,
+      frame,
+      indices: selected.slice(),
+      orig: selected.map((i) => JSON.parse(JSON.stringify(doc.solids[i]))),
+      pivot: { x: frame.cx, y: frame.cy },
+      a0: Math.atan2(m.wy - frame.cy, m.wx - frame.cx),
+      delta: 0,
+      moved: false,
+      label: '旋转：0°（吸附 15°，Shift 强制吸附 / Alt 自由）',
+    };
+    return true;
+  }
+
+  // 键盘旋转选中图形（度）
+  function rotateSelected(deg) {
+    if (!doc) return false;
+    cleanSelection();
+    if (selected.length === 0) return false;
+    const frame = selFrame();
+    if (!frame) return false;
+    const delta = (deg * Math.PI) / 180;
+    const pivot = { x: frame.cx, y: frame.cy };
+    for (const i of selected) {
+      const s = doc.solids[i];
+      if (!s) continue;
+      const ns = transformShapeRotate(s, pivot, delta);
+      const v = validateShape(ns);
+      doc.solids[i] = v || ns;
+    }
+    commit();
+    return true;
+  }
+
   function onCanvasMouseDown(e) {
     if (!isOpen || !doc) return;
     const m = mouseWorld(e);
@@ -1549,28 +2105,49 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     disarm();
 
     if (tool === 'select') {
+      // 1) 变换手柄：优先响应（拖 8 向手柄缩放 / 拖圆柄旋转）
+      const hh = hitHandle(m);
+      if (hh) {
+        if (hh.type === 'resize') startResizeDrag(hh.dir, m);
+        else startRotateDrag(m);
+        updateUI();
+        scheduleDraw();
+        return;
+      }
+      // 2) 重生点标记：选中并可拖动
+      const hitSpawn = pickSpawn(m.wx, m.wy);
+      if (hitSpawn) {
+        startSpawnDrag(hitSpawn, m);
+        updateUI();
+        scheduleDraw();
+        return;
+      }
       const hitProp = pickProp(m.wx, m.wy);
       const hit = hitProp >= 0 ? -1 : pick(m.wx, m.wy);
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl) {
         // Ctrl + 左键：点中图形 / 模型加选 / 减选；点空白处则可拖出加选框
         if (hitProp >= 0) {
+          selSpawn = null;
           if (isPropSelected(hitProp)) selProps = selProps.filter((i) => i !== hitProp);
           else selProps = [...selProps, hitProp].sort((a, b) => a - b);
           updateUI();
           scheduleDraw();
         } else if (hit >= 0) {
+          selSpawn = null;
           if (isSelected(hit)) selected = selected.filter((i) => i !== hit);
           else selected = [...selected, hit].sort((a, b) => a - b);
           updateUI();
           scheduleDraw();
         } else {
+          selSpawn = null;
           startMarquee(m, true);
           updateUI();
           scheduleDraw();
         }
         return;
       }
+      selSpawn = null;
       if (hitProp >= 0) {
         // 点中模型：未选中则只选它，已选中则保留多选一起拖动
         if (!isPropSelected(hitProp)) {
@@ -1622,6 +2199,24 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (tool === 'prop') {
       const p = snapPoint(m.wx, m.wy);
       addProp(propType, p.x, p.y, e.shiftKey);
+      return;
+    }
+
+    if (tool === 'spawn') {
+      // 点已有标记：选中并拖动；点空白：放置当前类型的重生点
+      const hitSpawn = pickSpawn(m.wx, m.wy);
+      if (hitSpawn) {
+        if (spawnKind !== hitSpawn.kind) {
+          spawnKind = hitSpawn.kind;
+          updateTip();
+        }
+        startSpawnDrag(hitSpawn, m);
+        updateUI();
+        scheduleDraw();
+        return;
+      }
+      const p = snapPoint(m.wx, m.wy);
+      addSpawn(spawnKind, p.x, p.y);
       return;
     }
 
@@ -1726,6 +2321,85 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
           updateUI();
           scheduleDraw();
         }
+      } else if (drag.type === 'resize') {
+        const fr = drag.frame;
+        const snapFree = !snapOn || !!e.altKey;
+        let wx = m.wx;
+        let wy = m.wy;
+        if (!snapFree && !fr.rot) {
+          wx = Math.round(wx / GRID) * GRID;
+          wy = Math.round(wy / GRID) * GRID;
+        }
+        const loc = frameLocal(fr, wx, wy);
+        const [ux, uy] = drag.dir;
+        let sx = 1;
+        let sy = 1;
+        if (ux === 1) sx = (loc.x + fr.w / 2) / fr.w;
+        else if (ux === -1) sx = (fr.w / 2 - loc.x) / fr.w;
+        if (uy === 1) sy = (loc.y + fr.h / 2) / fr.h;
+        else if (uy === -1) sy = (fr.h / 2 - loc.y) / fr.h;
+        const minSx = MIN_SHAPE_SIZE / Math.max(fr.w, 0.001);
+        const minSy = MIN_SHAPE_SIZE / Math.max(fr.h, 0.001);
+        if (ux !== 0) sx = Math.max(minSx, sx);
+        if (uy !== 0) sy = Math.max(minSy, sy);
+        if (e.shiftKey && ux !== 0 && uy !== 0) {
+          const s = Math.max(minSx, minSy, sx, sy);
+          sx = s;
+          sy = s;
+        }
+        const x0 = ux === 0 ? -(fr.w / 2) * sx : ux === 1 ? -fr.w / 2 : fr.w / 2;
+        const y0 = uy === 0 ? -(fr.h / 2) * sy : uy === 1 ? -fr.h / 2 : fr.h / 2;
+        if (sx !== drag.sx || sy !== drag.sy) {
+          for (let k2 = 0; k2 < drag.indices.length; k2++) {
+            const idx = drag.indices[k2];
+            const ns = transformShapeResize(drag.orig[k2], fr, x0, y0, sx, sy);
+            if (ns) doc.solids[idx] = ns;
+          }
+          drag.sx = sx;
+          drag.sy = sy;
+          drag.moved = true;
+        }
+        drag.label = `缩放：${Math.round(fr.w * sx)} × ${Math.round(fr.h * sy)}（Shift 等比，Alt 取消吸附 / 自由）`;
+        updateUI();
+        scheduleDraw();
+      } else if (drag.type === 'rotate') {
+        const pv = drag.pivot;
+        let delta = Math.atan2(m.wy - pv.y, m.wx - pv.x) - drag.a0;
+        while (delta > Math.PI) delta -= Math.PI * 2;
+        while (delta <= -Math.PI) delta += Math.PI * 2;
+        if ((snapOn || e.shiftKey) && !e.altKey) delta = Math.round(delta / ROT_SNAP) * ROT_SNAP;
+        if (delta !== drag.delta) {
+          for (let k2 = 0; k2 < drag.indices.length; k2++) {
+            const idx = drag.indices[k2];
+            doc.solids[idx] = transformShapeRotate(drag.orig[k2], pv, delta);
+          }
+          drag.delta = delta;
+          drag.moved = true;
+        }
+        const deg = Math.round((delta * 180) / Math.PI);
+        drag.label = `旋转：${deg > 0 ? '+' : ''}${deg}°（吸附 15°，Shift 强制吸附 / Alt 自由）`;
+        updateUI();
+        scheduleDraw();
+      } else if (drag.type === 'spawnMove') {
+        const arr = doc.spawns && doc.spawns[drag.kind];
+        const pt = arr && arr[drag.index];
+        if (!pt) return;
+        let nx = drag.orig.x + (m.wx - drag.startWX);
+        let ny = drag.orig.y + (m.wy - drag.startWY);
+        if (snapOn && !e.altKey) {
+          nx = Math.round(nx / GRID) * GRID;
+          ny = Math.round(ny / GRID) * GRID;
+        }
+        nx = clamp(Math.round(nx), 0, doc.w);
+        ny = clamp(Math.round(ny), 0, doc.h);
+        if (nx !== pt.x || ny !== pt.y) {
+          pt.x = nx;
+          pt.y = ny;
+          drag.moved = true;
+        }
+        drag.label = `${SPAWN_KINDS[drag.kind].name}重生点：${Math.round(pt.x)}, ${Math.round(pt.y)}（拖动调整，Esc 取消）`;
+        updateUI();
+        scheduleDraw();
       } else if (drag.type === 'marquee') {
         drag.curWX = m.wx;
         drag.curWY = m.wy;
@@ -1757,17 +2431,37 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     shiftDown = !!e.shiftKey;
     let h = -1;
     let hp = -1;
-    if (tool === 'select' || tool === 'eraser') {
+    let nh = null;
+    let nsp = null;
+    if (tool === 'select') {
+      nh = hitHandle(m);
+      if (!nh) nsp = pickSpawn(m.wx, m.wy);
+    } else if (tool === 'eraser' || tool === 'spawn') {
+      nsp = pickSpawn(m.wx, m.wy);
+    }
+    if ((tool === 'select' || tool === 'eraser') && !nh && !nsp) {
       hp = pickProp(m.wx, m.wy);
       if (hp < 0) h = pick(m.wx, m.wy);
     }
-    if (h !== hover || hp !== hoverProp) {
+    const sameHandle = (a, b) => {
+      if (!a && !b) return true;
+      if (!a || !b || a.type !== b.type) return false;
+      if (a.type === 'rotate') return true;
+      return !!(a.dir && b.dir && a.dir[0] === b.dir[0] && a.dir[1] === b.dir[1]);
+    };
+    const sameSpawn = (a, b) => {
+      if (!a && !b) return true;
+      return !!(a && b && a.kind === b.kind && a.index === b.index);
+    };
+    if (h !== hover || hp !== hoverProp || !sameHandle(nh, hoverHandle) || !sameSpawn(nsp, hoverSpawn)) {
       hover = h;
       hoverProp = hp;
+      hoverHandle = nh;
+      hoverSpawn = nsp;
       updateUI();
       scheduleDraw();
     }
-    if (poly || tool === 'prop') scheduleDraw();
+    if (poly || tool === 'prop' || tool === 'spawn') scheduleDraw();
   }
 
   function finishDrawShape(d) {
@@ -1824,6 +2518,38 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     } else if (d.type === 'marquee') {
       updateUI();
       scheduleDraw();
+    } else if (d.type === 'resize' || d.type === 'rotate') {
+      if (d.moved) {
+        if (commitMove === false) {
+          for (let k = 0; k < d.indices.length; k++) doc.solids[d.indices[k]] = JSON.parse(JSON.stringify(d.orig[k]));
+          updateUI();
+          scheduleDraw();
+        } else {
+          // 规范角度 / 尺寸（角度归一到 (-π, π]，去掉浮点误差）
+          for (const idx of d.indices) {
+            const v = validateShape(doc.solids[idx]);
+            if (v) doc.solids[idx] = v;
+          }
+          commit();
+        }
+      } else {
+        updateUI();
+        scheduleDraw();
+      }
+    } else if (d.type === 'spawnMove') {
+      if (d.moved) {
+        if (commitMove === false) {
+          const arr = doc.spawns && doc.spawns[d.kind];
+          if (arr && arr[d.index]) arr[d.index] = { x: d.orig.x, y: d.orig.y };
+          updateUI();
+          scheduleDraw();
+        } else {
+          commit();
+        }
+      } else {
+        updateUI();
+        scheduleDraw();
+      }
     } else {
       // pan 等
       updateUI();
@@ -1844,8 +2570,11 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       if (tool === 'select') {
         selected = [];
         selProps = [];
+        selSpawn = null;
         hover = -1;
         hoverProp = -1;
+        hoverHandle = null;
+        hoverSpawn = null;
       }
     }
     updateUI();
@@ -1886,6 +2615,20 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   function nudge(dx, dy, e) {
     if (!doc) return;
     cleanSelection();
+    // 选中的重生点：方向键微调
+    if (selSpawn && totalSelected() === 0) {
+      const arr = doc.spawns && doc.spawns[selSpawn.kind];
+      const pt = arr && arr[selSpawn.index];
+      if (!pt) return;
+      e.preventDefault();
+      const nx = clamp(pt.x + dx, 0, doc.w);
+      const ny = clamp(pt.y + dy, 0, doc.h);
+      if (nx === pt.x && ny === pt.y) return;
+      pt.x = nx;
+      pt.y = ny;
+      commit();
+      return;
+    }
     const b = selectionBounds();
     if (totalSelected() === 0 || !b) return;
     e.preventDefault();
@@ -2001,8 +2744,11 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         } else {
           selected = [];
           selProps = [];
+          selSpawn = null;
           hover = -1;
           hoverProp = -1;
+          hoverHandle = null;
+          hoverSpawn = null;
           updateUI();
           scheduleDraw();
         }
@@ -2011,6 +2757,18 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         if (poly) {
           e.preventDefault();
           finishPoly();
+        }
+        break;
+      case 'BracketLeft':
+        if (!drag) {
+          e.preventDefault();
+          rotateSelected(e.shiftKey ? -90 : -15);
+        }
+        break;
+      case 'BracketRight':
+        if (!drag) {
+          e.preventDefault();
+          rotateSelected(e.shiftKey ? 90 : 15);
         }
         break;
       case 'ArrowLeft': nudge(-(e.shiftKey ? 10 : 1), 0, e); break;
@@ -2061,6 +2819,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
         bg: doc.bg,
         solids: doc.solids,
         props: doc.props,
+        spawns: doc.spawns,
       });
     } catch (err) {
       toast('保存失败：本地存储不可用或空间不足');
@@ -2073,6 +2832,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     doc.bg = saved.bg;
     doc.solids = saved.solids;
     doc.props = saved.props;
+    doc.spawns = saved.spawns || { ffa: [], blue: [], red: [] };
     savedSig = sig();
     el.name.value = doc.name;
     cleanSelection();
@@ -2100,7 +2860,7 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       return null;
     }
     const name = (doc.name || '').trim() || '未命名地图';
-    const json = store.serializeMapFile({ name, w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props });
+    const json = store.serializeMapFile({ name, w: doc.w, h: doc.h, bg: doc.bg, solids: doc.solids, props: doc.props, spawns: doc.spawns });
     const filename = `${safeFileName(name)}.json`;
     try {
       const blob = new Blob([json], { type: 'application/json' });
@@ -2226,6 +2986,22 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
     if (b.blur) b.blur();
     setTool(b.dataset.tool);
   });
+  if (el.spawnKinds) {
+    el.spawnKinds.addEventListener('click', (e) => {
+      const b = e.target.closest('.ed-spawn-kind');
+      if (!b) return;
+      if (b.blur) b.blur();
+      const kind = b.dataset.spawnKind;
+      if (!SPAWN_KINDS[kind]) return;
+      spawnKind = kind;
+      if (tool !== 'spawn') setTool('spawn');
+      else {
+        updateTip();
+        updateUI();
+        scheduleDraw();
+      }
+    });
+  }
   el.snap.addEventListener('change', () => {
     snapOn = el.snap.checked;
   });
@@ -2299,11 +3075,14 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('mouseleave', () => {
     mouseInside = false;
-    if (!drag && hover !== -1) {
+    if (!drag && (hover !== -1 || hoverProp !== -1 || hoverHandle || hoverSpawn)) {
       hover = -1;
+      hoverProp = -1;
+      hoverHandle = null;
+      hoverSpawn = null;
       updateUI();
       scheduleDraw();
-    } else if (poly) {
+    } else if (poly || tool === 'spawn') {
       scheduleDraw();
     }
   });
@@ -2387,6 +3166,13 @@ export function createEditor({ onUse, onHome, toast = () => {} }) {
       selectedPropCount: selProps.length,
       hover,
       hoverProp,
+      hoverHandle: hoverHandle ? { type: hoverHandle.type, dir: hoverHandle.dir ? hoverHandle.dir.slice() : null } : null,
+      hoverSpawn: hoverSpawn ? { ...hoverSpawn } : null,
+      spawnKind,
+      selectedSpawn: selSpawn ? { ...selSpawn } : null,
+      spawnCounts: doc && doc.spawns
+        ? { ffa: (doc.spawns.ffa || []).length, blue: (doc.spawns.blue || []).length, red: (doc.spawns.red || []).length }
+        : { ffa: 0, blue: 0, red: 0 },
       snap: snapOn,
       solids: doc ? doc.solids.length : 0,
       props: doc ? doc.props.length : 0,

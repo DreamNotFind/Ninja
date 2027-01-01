@@ -1108,9 +1108,16 @@ function addEffect(match, e) {
   if (match.effects.length > 40) match.effects.splice(0, match.effects.length - 40);
 }
 
-// 选择离所有存活敌人尽量远的重生点（带一点随机）；组队模式同队不参与避让（出生位置本身也尽量分散）
+// 选择离所有存活敌人尽量远的重生点（带一点随机）；组队模式同队不参与避让，
+// 且只在所属队伍的重生点里选（蓝队左侧 / 红队右侧，地图里可自定义），不回落到对方半场
 function pickSpawn(match, p) {
-  const pts = match.world.spawnPoints;
+  const world = match.world;
+  let pts = world.spawnPoints;
+  if (match.mode === 'teams' && p.team) {
+    const tp = world.teamSpawns && world.teamSpawns[p.team];
+    if (tp && tp.length) pts = tp;
+  }
+  if (!pts || pts.length === 0) pts = world.spawnPoints;
   let best = pts[0];
   let bestScore = -Infinity;
   for (const pt of pts) {

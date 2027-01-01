@@ -1,6 +1,6 @@
 import { clamp, lerp, moveToward, damp } from '../core/math.js';
 import { WEAPONS } from './weapons.js';
-import { solidIntersectsBox } from './geometry.js';
+import { solidIntersectsBox, solidBounds } from './geometry.js';
 
 // 火柴人模型缩放：绘制、碰撞盒高度、肩部/枪口坐标都以它为准
 export const NINJA_SCALE = 0.78;
@@ -151,8 +151,9 @@ export function ceilingRoom(p, world) {
     if (h <= 0.5) return false;
     const topY = p.y - h;
     for (const s of world.solids) {
-      if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-      if (p.y <= s.y || topY >= s.y + s.h) continue;
+      const b = solidBounds(s);
+      if (p.x + half <= b.x || p.x - half >= b.x + b.w) continue;
+      if (p.y <= b.y || topY >= b.y + b.h) continue;
       if (solidIntersectsBox(s, p.x - half, topY, p.x + half, p.y)) return true;
     }
     return false;
@@ -354,10 +355,11 @@ export function updatePlayer(p, ctl, dt, world) {
     if (p.vy < 0) p.vy = 0;
   }
 
-  // 掉出世界兜底回出生点
+  // 掉出世界兜底回出生点（组队时回自己队伍的重生点）
   if (p.y > world.h + 200) {
-    p.x = world.spawn.x;
-    p.y = world.spawn.y;
+    const home = (p.team && world.teamSpawns && world.teamSpawns[p.team] && world.teamSpawns[p.team][0]) || world.spawn;
+    p.x = home.x;
+    p.y = home.y;
     p.vx = 0;
     p.vy = 0;
   }
@@ -384,8 +386,9 @@ function blockedAt(p, world, half, x, footY) {
   const top = footY - p.height;
   if (footY - top <= 0) return false;
   for (const s of world.solids) {
-    if (x + half <= s.x || x - half >= s.x + s.w) continue;
-    if (footY <= s.y || top >= s.y + s.h) continue;
+    const b = solidBounds(s);
+    if (x + half <= b.x || x - half >= b.x + b.w) continue;
+    if (footY <= b.y || top >= b.y + b.h) continue;
     if (solidIntersectsBox(s, x - half, top, x + half, footY)) return true;
   }
   return false;
@@ -396,8 +399,9 @@ function supportAt(p, world, half, footY) {
   const probeY = footY + 0.08;
   const top = probeY - p.height;
   for (const s of world.solids) {
-    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-    if (probeY <= s.y || top >= s.y + s.h) continue;
+    const b = solidBounds(s);
+    if (p.x + half <= b.x || p.x - half >= b.x + b.w) continue;
+    if (probeY <= b.y || top >= b.y + b.h) continue;
     if (solidIntersectsBox(s, p.x - half, top, p.x + half, probeY)) return s;
   }
   return null;
@@ -407,8 +411,9 @@ function supportAt(p, world, half, footY) {
 function firstOverlap(p, world, half, footY) {
   const top = footY - p.height;
   for (const s of world.solids) {
-    if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-    if (footY <= s.y || top >= s.y + s.h) continue;
+    const b = solidBounds(s);
+    if (p.x + half <= b.x || p.x - half >= b.x + b.w) continue;
+    if (footY <= b.y || top >= b.y + b.h) continue;
     if (solidIntersectsBox(s, p.x - half, top, p.x + half, footY)) return s;
   }
   return null;
@@ -519,11 +524,12 @@ function movePlayerY(p, world, dy) {
       // 已嵌入实体：向上/向下就近推出
       let best = null;
       for (const s of world.solids) {
-        if (p.x + half <= s.x || p.x - half >= s.x + s.w) continue;
-        if (y0 <= s.y || y0 - p.height >= s.y + s.h) continue;
+        const b = solidBounds(s);
+        if (p.x + half <= b.x || p.x - half >= b.x + b.w) continue;
+        if (y0 <= b.y || y0 - p.height >= b.y + b.h) continue;
         if (!solidIntersectsBox(s, p.x - half, y0 - p.height, p.x + half, y0)) continue;
-        const up = s.y;
-        const down = s.y + s.h + p.height;
+        const up = b.y;
+        const down = b.y + b.h + p.height;
         const cand = Math.abs(y0 - up) <= Math.abs(down - y0)
           ? { y: up, s, ground: true }
           : { y: down, s, ground: false };

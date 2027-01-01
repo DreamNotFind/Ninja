@@ -1,5 +1,6 @@
 // 地图定义（纯数据，无 DOM 依赖）：校验/规范化、新建模板与深拷贝。
-// 支持更大的地图（最宽 12000、最高 6000）、15 种材质、8 种背景主题、装饰模型 props（不参与碰撞）。
+// 支持更大的地图（最宽 12000、最高 6000）、23 种材质、8 种背景主题、装饰模型 props（不参与碰撞）、
+// 旋转矩形 / 椭圆（rot）、自定义重生点 spawns（自由击杀 ffa / 组队蓝队 blue / 红队 red）。
 import { clamp } from '../core/math.js';
 import { normalizeMaterial } from './materials.js';
 import { normalizeBackground, DEFAULT_BACKGROUND } from './backgrounds.js';
@@ -13,6 +14,7 @@ export const MAP_MAX_W = 12000;
 export const MAP_MAX_H = 6000;
 export const MAX_SOLIDS = 600;
 export const MAX_PROPS = 300;
+export const MAX_SPAWNS = 16; // 每类重生点（自由击杀 / 蓝队 / 红队）最多数量
 export const MIN_SHAPE_SIZE = 6; // 实体包围盒最小边长（世界单位）
 export const MAX_POLY_POINTS = 64;
 export const NAME_MAX = 24;
@@ -30,6 +32,14 @@ const num = (v, fb) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
 const r2 = (v) => Math.round(v * 100) / 100;
 const PROP_SET = new Set(PROP_IDS);
 
+// 旋转角规范到 (-π, π]，保留 4 位小数；0 视为不旋转
+function sanitizeAngle(v) {
+  if (!Number.isFinite(v)) return 0;
+  let a = Math.round(Math.atan2(Math.sin(v), Math.cos(v)) * 10000) / 10000;
+  if (a <= -Math.PI + 0.0001) a = Math.round(Math.PI * 10000) / 10000; // 归一到 (-π, π]
+  return Math.abs(a) < 1e-4 ? 0 : a;
+}
+
 function sanitizeRect(it, mat) {
   let x = num(it.x, NaN);
   let y = num(it.y, NaN);
@@ -39,8 +49,10 @@ function sanitizeRect(it, mat) {
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
   if (w < MIN_SHAPE_SIZE || h < MIN_SHAPE_SIZE) return null;
-  x = r2(x); y = r2(y); w = r2(w); h = r2(h);
-  return { shape: 'rect', mat, x, y, w, h };
+  const out = { shape: 'rect', mat, x: r2(x), y: r2(y), w: r2(w), h: r2(h) };
+  const rot = sanitizeAngle(num(it.rot, 0));
+  if (rot) out.rot = rot;
+  return out;
 }
 
 function sanitizeEllipse(it, mat) {
@@ -54,7 +66,10 @@ function sanitizeEllipse(it, mat) {
   if (rx * 2 < MIN_SHAPE_SIZE || ry * 2 < MIN_SHAPE_SIZE) return null;
   rx = r2(rx); ry = r2(ry);
   const x = r2(cx - rx), y = r2(cy - ry);
-  return { shape: 'ellipse', mat, cx: r2(cx), cy: r2(cy), rx, ry, x, y, w: r2(rx * 2), h: r2(ry * 2) };
+  const out = { shape: 'ellipse', mat, cx: r2(cx), cy: r2(cy), rx, ry, x, y, w: r2(rx * 2), h: r2(ry * 2) };
+  const rot = sanitizeAngle(num(it.rot, 0));
+  if (rot) out.rot = rot;
+  return out;
 }
 
 function sanitizePoly(it, mat) {
@@ -103,6 +118,31 @@ function sanitizeProps(list, w, h) {
   return out;
 }
 
+// 重生点：{ ffa:[{x,y}], blue:[{x,y}], red:[{x,y}] }
+// ffa = 自由击杀；blue / red = 组队战斗蓝队 / 红队（地图左侧给蓝队、右侧给红队，可自定义）
+function sanitizeSpawnList(list, w, h) {
+  const out = [];
+  if (!Array.isArray(list)) return out;
+  for (const it of list) {
+    if (out.length >= MAX_SPAWNS) break;
+    if (!it || typeof it !== 'object') continue;
+    const x = num(it.x, NaN);
+    const y = num(it.y, NaN);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out.push({ x: r2(clamp(x, 0, w)), y: r2(clamp(y, 0, h)) });
+  }
+  return out;
+}
+
+function sanitizeSpawns(raw, w, h) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  return {
+    ffa: sanitizeSpawnList(s.ffa, w, h),
+    blue: sanitizeSpawnList(s.blue, w, h),
+    red: sanitizeSpawnList(s.red, w, h),
+  };
+}
+
 // 把一个（可能来自 localStorage/旧数据的）对象规范化成合法地图定义；非法形状/模型会被丢弃
 export function normalizeMapDef(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -131,6 +171,7 @@ export function normalizeMapDef(raw) {
     bg: normalizeBackground(r.bg),
     solids,
     props: sanitizeProps(r.props, w, h),
+    spawns: sanitizeSpawns(r.spawns, w, h),
   };
   if (r.builtin === true) out.builtin = true;
   if (Number.isFinite(r.updatedAt)) out.updatedAt = r.updatedAt;

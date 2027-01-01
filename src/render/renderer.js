@@ -2,6 +2,7 @@
 import { TAU, clamp } from '../core/math.js';
 import { PILLARS, PILLAR_TOP } from '../game/world.js';
 import { raycastSolids } from '../game/combat.js';
+import { solidBounds } from '../game/geometry.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
 import { drawSolid } from './solidart.js';
@@ -50,8 +51,9 @@ export class Renderer {
     if (world.builtin) drawPillars(ctx, vy0, vy1);
 
     for (const s of world.solids) {
-      if (s.x + s.w + 30 < vx0 || s.x - 30 > vx1) continue;
-      if (s.y + s.h + 30 < vy0 || s.y - 30 > vy1) continue;
+      const b = solidBounds(s);
+      if (b.x + b.w + 30 < vx0 || b.x - 30 > vx1) continue;
+      if (b.y + b.h + 30 < vy0 || b.y - 30 > vy1) continue;
       drawSolid(ctx, s);
     }
 

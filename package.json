@@ -1,6 +1,6 @@
 {
   "name": "ninja-arena",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "private": true,
   "type": "module",
   "description": "Ninja.io 风格的 2D 横版多人射击网页游戏（单人训练 + 服务器权威联机房间：自由击杀 / 红蓝组队）",

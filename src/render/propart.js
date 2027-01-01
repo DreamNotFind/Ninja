@@ -552,6 +552,424 @@ const DRAW = {
       ctx.fill();
     }
   },
+
+  deadTree(ctx) {
+    groundShadow(ctx, 36);
+    // 树根
+    poly(ctx, [[-28, 0], [-13, -12], [-6, -28], [6, -28], [13, -12], [28, 0]], '#4d3526');
+    poly(ctx, [[-28, 0], [-13, -12], [-6, -28], [-1, -28], [-3, -12], [-12, 0]], '#6a4a34');
+    // 主干
+    poly(ctx, [[-10, -24], [-8, -88], [-3, -152], [4, -152], [8, -90], [11, -24]], '#60422f');
+    poly(ctx, [[-10, -24], [-8, -88], [-3, -152], [-0.5, -152], [-1, -88], [-3, -24]], '#856346');
+    // 枝条
+    const branch = (pts, w, col) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    };
+    branch([[-2, -104], [-34, -128], [-52, -158], [-62, -178]], 8, '#5c3f2c');
+    branch([[-52, -158], [-44, -182], [-50, -194]], 4, '#5c3f2c');
+    branch([[2, -126], [30, -144], [46, -170], [56, -180]], 8, '#5c3f2c');
+    branch([[40, -160], [54, -152], [62, -156]], 4, '#5c3f2c');
+    branch([[-1, -142], [-10, -166], [-20, -176]], 5, '#5c3f2c');
+    branch([[2, -150], [10, -178], [6, -192]], 5, '#5c3f2c');
+    // 树纹
+    ctx.strokeStyle = 'rgba(40, 24, 14, 0.55)';
+    ctx.lineWidth = 1.5;
+    for (const [dx, y0, y1] of [[-3, -34, -90], [3, -56, -116], [-1, -100, -144]]) {
+      ctx.beginPath();
+      ctx.moveTo(dx, y0);
+      ctx.lineTo(dx + 1, y1);
+      ctx.stroke();
+    }
+    // 树洞
+    ell(ctx, 0, -76, 4, 6.5, 'rgba(28, 16, 10, 0.75)');
+  },
+
+  mushroom(ctx) {
+    groundShadow(ctx, 24);
+    const cap = (x, y, r, col, dark) => {
+      // 菌柄
+      ctx.fillStyle = '#efe3cc';
+      ctx.fillRect(x - r * 0.28, y, r * 0.56, -y - 2);
+      ctx.fillStyle = 'rgba(150, 128, 96, 0.5)';
+      ctx.fillRect(x + r * 0.08, y, r * 0.2, -y - 2);
+      // 菌盖
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(x, y - r * 0.9, r, r * 0.72, 0, Math.PI, TAU);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = dark;
+      ctx.beginPath();
+      ctx.ellipse(x, y - r * 0.9, r, r * 0.24, 0, 0, Math.PI);
+      ctx.fill();
+      // 白点
+      ctx.fillStyle = 'rgba(255, 246, 232, 0.92)';
+      for (const [ox, oy, rr2] of [[-0.45, -0.28, 0.18], [0.1, -0.52, 0.2], [0.5, -0.2, 0.14], [-0.12, -0.16, 0.12]]) {
+        ctx.beginPath();
+        ctx.arc(x + ox * r, y - r * 0.9 + oy * r * 0.72, rr2 * r, 0, TAU);
+        ctx.fill();
+      }
+    };
+    cap(-12, -2, 15, '#d64a3e', '#9c2f28');
+    cap(13, 0, 11, '#e0604a', '#a4382c');
+    cap(25, 0, 8, '#c84036', '#8f2a24');
+  },
+
+  tent(ctx) {
+    groundShadow(ctx, 66);
+    // 地钉与营绳
+    ctx.strokeStyle = 'rgba(210, 200, 170, 0.6)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-62, -78);
+    ctx.lineTo(-76, 0);
+    ctx.moveTo(62, -78);
+    ctx.lineTo(76, 0);
+    ctx.stroke();
+    // 帐篷主体
+    poly(ctx, [[-62, -4], [0, -104], [62, -4]], '#d98c4a', '#7a431c', 2.4);
+    // 受光面
+    poly(ctx, [[-62, -4], [0, -104], [-4, -4]], 'rgba(255, 210, 150, 0.35)');
+    // 入口
+    poly(ctx, [[-2, -4], [0, -66], [24, -4]], '#3a2416', '#7a431c', 1.8);
+    poly(ctx, [[-2, -4], [0, -66], [6, -4]], '#5a3a24');
+    // 帐篷布纹
+    ctx.strokeStyle = 'rgba(120, 66, 26, 0.4)';
+    ctx.lineWidth = 1.4;
+    for (const k of [0.72, 0.46]) {
+      ctx.beginPath();
+      ctx.moveTo(-62 * k, -4 + (1 - k) * (-100) * 0.0 - 0);
+      ctx.lineTo(0, -104);
+      ctx.stroke();
+    }
+    // 顶杆与小旗
+    ctx.strokeStyle = '#6b4a2c';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -102);
+    ctx.lineTo(0, -114);
+    ctx.stroke();
+    ctx.fillStyle = '#ff6b5e';
+    poly(ctx, [[0, -114], [16, -109], [0, -104]], '#ff6b5e');
+  },
+
+  arch(ctx) {
+    groundShadow(ctx, 74);
+    // 两侧石柱
+    for (const sx of [-1, 1]) {
+      const x0 = sx * 70;
+      ctx.fillStyle = '#8f9ab4';
+      rr(ctx, x0 - 18, -146, 36, 146, 5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(x0 - 18, -146, 10, 146);
+      ctx.fillStyle = 'rgba(40, 50, 76, 0.4)';
+      ctx.fillRect(x0 + 8, -146, 10, 146);
+      // 石块横缝
+      ctx.strokeStyle = 'rgba(50, 62, 92, 0.55)';
+      ctx.lineWidth = 1.6;
+      for (let yy = -120; yy < -6; yy += 30) {
+        ctx.beginPath();
+        ctx.moveTo(x0 - 18, yy);
+        ctx.lineTo(x0 + 18, yy);
+        ctx.stroke();
+      }
+      // 柱础
+      ctx.fillStyle = '#77829c';
+      rr(ctx, x0 - 24, -14, 48, 16, 3);
+      ctx.fill();
+    }
+    // 拱券
+    ctx.strokeStyle = '#8f9ab4';
+    ctx.lineWidth = 30;
+    ctx.beginPath();
+    ctx.arc(0, -146, 52, Math.PI, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, -146, 62, Math.PI * 1.08, Math.PI * 1.9);
+    ctx.stroke();
+    // 拱顶石
+    ctx.fillStyle = '#a8b2c9';
+    poly(ctx, [[-10, -200], [10, -200], [13, -178], [-13, -178]], '#a8b2c9', 'rgba(50, 62, 92, 0.5)', 1.6);
+    // 藤蔓
+    ctx.strokeStyle = 'rgba(72, 132, 86, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-72, -20);
+    ctx.bezierCurveTo(-84, -70, -58, -110, -70, -152);
+    ctx.bezierCurveTo(-78, -176, -46, -196, -24, -190);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(110, 178, 110, 0.9)';
+    for (const [lx, ly, ang] of [[-78, -58, -0.6], [-66, -102, 0.5], [-74, -150, -0.4], [-42, -192, 0.4], [-32, -196, -0.5]]) {
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7, 3.6, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    // 小花
+    circle(ctx, -76, -132, 3, '#ffd166');
+    circle(ctx, -40, -192, 2.6, '#ff9cc0');
+  },
+
+  statue(ctx) {
+    groundShadow(ctx, 40);
+    // 基座
+    ctx.fillStyle = '#5b6782';
+    rr(ctx, -36, -22, 72, 24, 3);
+    ctx.fill();
+    ctx.fillStyle = '#7b8aa8';
+    rr(ctx, -36, -22, 72, 7, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(30, 38, 60, 0.35)';
+    ctx.fillRect(-28, -8, 56, 2);
+    // 身体（石像）
+    const stone = '#98a5c0';
+    const shade = '#6a7896';
+    // 腿
+    poly(ctx, [[-18, -22], [-10, -74], [-2, -74], [-4, -22]], shade);
+    poly(ctx, [[4, -22], [2, -74], [10, -74], [18, -22]], stone);
+    // 躯干
+    poly(ctx, [[-14, -74], [-18, -116], [-4, -122], [4, -122], [18, -116], [14, -74]], stone);
+    poly(ctx, [[-14, -74], [-18, -116], [-4, -122], [-4, -74]], shade);
+    // 腰带
+    ctx.fillStyle = '#4c5878';
+    ctx.fillRect(-16, -82, 32, 7);
+    ctx.fillStyle = '#c9a86a';
+    ctx.fillRect(-4, -82, 8, 7);
+    // 头 + 面罩
+    circle(ctx, 0, -138, 15, stone);
+    circle(ctx, 4, -138, 15, shade);
+    ctx.fillStyle = '#4c5878';
+    rr(ctx, -15, -144, 30, 10, 4);
+    ctx.fill();
+    // 眼睛发光
+    ctx.fillStyle = 'rgba(255, 220, 130, 0.9)';
+    ctx.fillRect(-9, -140, 5, 2.4);
+    ctx.fillRect(3, -140, 5, 2.4);
+    // 飘带
+    poly(ctx, [[14, -142], [30, -134], [24, -122], [12, -132]], '#7f8cab');
+    // 交叉的手臂
+    poly(ctx, [[-20, -112], [6, -96], [4, -88], [-22, -102]], shade);
+    poly(ctx, [[20, -112], [-4, -98], [-2, -90], [22, -104]], stone);
+    // 刀（斜背）
+    ctx.strokeStyle = '#d8e2f5';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-20, -72);
+    ctx.lineTo(2, -166);
+    ctx.stroke();
+    ctx.strokeStyle = '#4c5878';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-22, -64);
+    ctx.lineTo(-16, -84);
+    ctx.stroke();
+    // 石纹
+    ctx.strokeStyle = 'rgba(40, 50, 76, 0.3)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -112);
+    ctx.lineTo(2, -100);
+    ctx.lineTo(-2, -90);
+    ctx.stroke();
+  },
+
+  fountain(ctx, t) {
+    groundShadow(ctx, 62);
+    // 水池底座
+    ctx.fillStyle = '#7e8aa6';
+    ell(ctx, 0, -14, 64, 18, '#7e8aa6');
+    ctx.fillStyle = '#5d6984';
+    rr(ctx, -64, -34, 128, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = '#96a3c0';
+    ell(ctx, 0, -34, 64, 15, '#96a3c0');
+    // 水面
+    ell(ctx, 0, -34, 56, 11, '#4fb3e8');
+    ctx.fillStyle = 'rgba(190, 236, 255, 0.4)';
+    ell(ctx, -16, -37, 26, 4, 'rgba(190, 236, 255, 0.4)');
+    // 中柱
+    ctx.fillStyle = '#8f9cb8';
+    ctx.fillRect(-9, -84, 18, 50);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.fillRect(-9, -84, 5, 50);
+    // 上层小盆
+    ell(ctx, 0, -86, 34, 9, '#a7b4cf');
+    ctx.fillStyle = '#6f7c99';
+    rr(ctx, -30, -92, 60, 8, 4);
+    ctx.fill();
+    ell(ctx, 0, -92, 30, 6, '#4fb3e8');
+    // 顶部喷头
+    ctx.fillStyle = '#c4cfe6';
+    rr(ctx, -4, -116, 8, 26, 3);
+    ctx.fill();
+    circle(ctx, 0, -118, 6, '#d8e2f5');
+    // 水流（随时间波动）
+    const flow = (t * 2.2) % 1;
+    ctx.strokeStyle = 'rgba(170, 228, 255, 0.85)';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(dir * 4, -120);
+      ctx.quadraticCurveTo(dir * 36, -132, dir * 44, -96 + Math.sin(t * 4 + dir) * 2);
+      ctx.stroke();
+      // 水滴
+      for (let i = 0; i < 3; i++) {
+        const ph = (flow + i / 3) % 1;
+        ctx.fillStyle = `rgba(190, 236, 255, ${0.75 * (1 - ph)})`;
+        ctx.beginPath();
+        ctx.arc(dir * (14 + ph * 34), -122 + ph * ph * 28, 2.2, 0, TAU);
+        ctx.fill();
+      }
+    }
+    // 水面涟漪
+    const rr2 = 10 + ((t * 18) % 30);
+    ctx.strokeStyle = `rgba(210, 244, 255, ${0.5 * (1 - rr2 / 42)})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, -34, rr2, rr2 * 0.24, 0, 0, TAU);
+    ctx.stroke();
+  },
+
+  balloon(ctx, t, x) {
+    const sway = Math.sin(t * 0.8 + (x || 0) * 0.01) * 3;
+    groundShadow(ctx, 30);
+    ctx.save();
+    ctx.translate(sway, 0);
+    // 吊篮与绳索
+    ctx.strokeStyle = 'rgba(60, 44, 28, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-14, -42);
+    ctx.lineTo(-10, -62);
+    ctx.moveTo(14, -42);
+    ctx.lineTo(10, -62);
+    ctx.stroke();
+    ctx.fillStyle = '#8a5f33';
+    rr(ctx, -13, -44, 26, 18, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 220, 170, 0.35)';
+    ctx.fillRect(-13, -44, 26, 4);
+    ctx.strokeStyle = 'rgba(60, 44, 28, 0.7)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-13, -35);
+    ctx.lineTo(13, -35);
+    ctx.stroke();
+    // 气球球囊（水滴形）
+    const g = ctx.createLinearGradient(-44, -190, 44, -60);
+    g.addColorStop(0, '#ff8f6b');
+    g.addColorStop(0.45, '#ff6b81');
+    g.addColorStop(1, '#a044ff');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -190);
+    ctx.bezierCurveTo(42, -188, 54, -140, 44, -108);
+    ctx.bezierCurveTo(36, -82, 16, -70, 6, -58);
+    ctx.lineTo(-6, -58);
+    ctx.bezierCurveTo(-16, -70, -36, -82, -44, -108);
+    ctx.bezierCurveTo(-54, -140, -42, -188, 0, -190);
+    ctx.closePath();
+    ctx.fill();
+    // 分瓣竖条
+    ctx.strokeStyle = 'rgba(255, 226, 190, 0.35)';
+    ctx.lineWidth = 2;
+    for (const k of [-0.55, 0, 0.55]) {
+      ctx.beginPath();
+      ctx.moveTo(0, -190);
+      ctx.bezierCurveTo(k * 46, -186, k * 62, -120, k * 10, -58);
+      ctx.stroke();
+    }
+    // 高光
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(-20, -154, 8, 22, 0.35, 0, TAU);
+    ctx.fill();
+    // 底部收口
+    ctx.fillStyle = '#7a3a8c';
+    rr(ctx, -7, -60, 14, 5, 2);
+    ctx.fill();
+    ctx.restore();
+  },
+
+  sunflower(ctx, t, x) {
+    const sway = Math.sin(t * 1.1 + (x || 0) * 0.013) * 2.2;
+    groundShadow(ctx, 20);
+    ctx.save();
+    ctx.translate(sway, 0);
+    // 茎
+    ctx.strokeStyle = '#4f8a3a';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.quadraticCurveTo(-12, -46, -4, -96);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.quadraticCurveTo(14, -30, 14, -64);
+    ctx.stroke();
+    // 叶子
+    const leaf = (lx, ly, ang, col) => {
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, 6.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(28, 68, 26, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(12, 0);
+      ctx.stroke();
+      ctx.restore();
+    };
+    leaf(-13, -38, -0.5, '#4f9a42');
+    leaf(4, -24, 0.55, '#62b052');
+    leaf(15, -50, 0.4, '#5aa54a');
+    // 花朵
+    const flower = (fx, fy, r, rot) => {
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(rot);
+      for (let i = 0; i < 10; i++) {
+        ctx.save();
+        ctx.rotate((i / 10) * TAU);
+        ctx.fillStyle = i % 2 ? '#ffd23e' : '#ffbe2a';
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.72, r * 0.24, r * 0.46, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+      circle(ctx, 0, 0, r * 0.42, '#6b3f1c');
+      circle(ctx, 0, 0, r * 0.26, '#4f2c12');
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        circle(ctx, Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.2, 1.2, '#c98a3c');
+      }
+      ctx.restore();
+    };
+    flower(-4, -102, 24, Math.sin(t * 0.9) * 0.08);
+    flower(15, -68, 15, 0.3 + Math.sin(t * 1.1 + 1) * 0.08);
+    ctx.restore();
+  },
 };
 
 // 装饰模型在地图（游戏内）与编辑器里的统一显示透明度：50%

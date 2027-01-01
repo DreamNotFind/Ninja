@@ -1,5 +1,5 @@
 // 命中检测：射线（线段）与实体（矩形/椭圆/多边形）/玩家的相交测试。纯函数，无 DOM 依赖，之后服务端可复用。
-import { segmentRect, segmentSolid } from './geometry.js';
+import { segmentRect, segmentSolid, solidBounds } from './geometry.js';
 
 export { segmentRect };
 
@@ -8,11 +8,12 @@ export function raycastSolids(x0, y0, x1, y1, solids) {
   let best = null;
   let bestT = Infinity;
   for (const s of solids) {
-    // 粗筛：包围盒
-    if (x0 > s.x + s.w && x1 > s.x + s.w) continue;
-    if (x0 < s.x && x1 < s.x) continue;
-    if (y0 > s.y + s.h && y1 > s.y + s.h) continue;
-    if (y0 < s.y && y1 < s.y) continue;
+    // 粗筛：包围盒（旋转形状取真实轴对齐包围盒）
+    const bb = solidBounds(s);
+    if (x0 > bb.x + bb.w && x1 > bb.x + bb.w) continue;
+    if (x0 < bb.x && x1 < bb.x) continue;
+    if (y0 > bb.y + bb.h && y1 > bb.y + bb.h) continue;
+    if (y0 < bb.y && y1 < bb.y) continue;
     const t = segmentSolid(s, x0, y0, x1, y1);
     if (t >= 0 && t < bestT) {
       bestT = t;

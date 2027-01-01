@@ -3,6 +3,7 @@
 // 之后做联机时，地图定义可以原样放上服务端做权威碰撞。
 import { cloneMapDef, normalizeMapDef, BUILTIN_ID } from './mapdef.js';
 import { segmentSolid } from './geometry.js';
+import { EXTRA_BUILTIN_MAPS } from './maps.js';
 
 // 内置关卡尺寸（固定 3600×1600；自定义地图可以更大，见 mapdef.js）
 export const WORLD_W = 3600;
@@ -10,13 +11,29 @@ export const WORLD_H = 1600;
 
 export const SPAWN = { x: 1800, y: 1240 };
 
-// 内置地图的重生点候选（地面中央 / 左塔顶 / 右塔顶 / 顶部中央平台）
+// 内置关卡的重生点候选（地面中央 / 左塔顶 / 右塔顶 / 顶部中央平台）
 export const SPAWN_POINTS = [
   { x: 1800, y: 1240 },
   { x: 500, y: 880 },
   { x: 3160, y: 860 },
   { x: 1800, y: 560 },
 ];
+
+// 默认地图的组队重生点：蓝队在地图左侧，红队在地图右侧
+export const DEFAULT_TEAM_SPAWNS = {
+  blue: [
+    { x: 500, y: 880 },
+    { x: 950, y: 1240 },
+    { x: 1190, y: 920 },
+    { x: 1650, y: 560 },
+  ],
+  red: [
+    { x: 3220, y: 860 },
+    { x: 2650, y: 1240 },
+    { x: 2410, y: 920 },
+    { x: 1950, y: 560 },
+  ],
+};
 
 // 人机初始位置（左塔顶，会自己跳下来接近玩家，给玩家一点开局缓冲）
 export const BOT_SPAWN = { x: 520, y: 880 };
@@ -78,8 +95,12 @@ const BUILTIN_PROPS = [
   { type: 'lamp', x: 1690, y: 560, flip: true },
 ];
 
-// 生成内置地图定义（形状均为矩形，背景为星夜主题）
-export function getBuiltinMapDef() {
+// 生成内置默认地图定义（形状均为矩形，背景为星夜主题；带自由击杀与组队重生点）
+export function getBuiltinMapDef(id = BUILTIN_ID) {
+  if (id !== BUILTIN_ID) {
+    const raw = EXTRA_BUILTIN_MAPS.find((m) => m.id === id);
+    return raw ? normalizeMapDef({ ...raw, builtin: true }) : null;
+  }
   return normalizeMapDef({
     id: BUILTIN_ID,
     builtin: true,
@@ -89,7 +110,18 @@ export function getBuiltinMapDef() {
     bg: 'night',
     solids: SOLIDS,
     props: BUILTIN_PROPS,
+    spawns: { ffa: SPAWN_POINTS, blue: DEFAULT_TEAM_SPAWNS.blue, red: DEFAULT_TEAM_SPAWNS.red },
   });
+}
+
+// 是否为内置地图 id（默认地图或额外精选地图）
+export function isBuiltinMapId(id) {
+  return id === BUILTIN_ID || EXTRA_BUILTIN_MAPS.some((m) => m.id === id);
+}
+
+// 全部内置地图定义（默认地图在最前，其余按精选顺序）
+export function listBuiltinMapDefs() {
+  return [getBuiltinMapDef(), ...EXTRA_BUILTIN_MAPS.map((m) => getBuiltinMapDef(m.id))];
 }
 
 // 在某一列 x 从地图顶部向下找第一个可站立的表面（返回世界 y 或 null）
@@ -106,7 +138,7 @@ function surfaceYAt(solids, x, h) {
   return best;
 }
 
-// 自定义地图自动生成出生点：在地图横向若干列找最上面的表面
+// 自定义地图自动生成重生点：在地图横向若干列找最上面的表面
 function autoSpawnPoints(def) {
   const pts = [];
   const tryX = (x) => {
@@ -132,42 +164,70 @@ function autoSpawnPoints(def) {
   return pts;
 }
 
-// 用地图定义生成可玩世界。不传参数时生成内置关卡。
+// 组队模式自动生成重生点：蓝队取地图左半区落脚点、红队取右半区落脚点（各最多 4 个）
+function autoTeamSpawns(def, ffa) {
+  const left = ffa.filter((p) => p.x < def.w / 2).map((p) => ({ ...p }));
+  const right = ffa.filter((p) => p.x >= def.w / 2).map((p) => ({ ...p }));
+  const sample = (fractions) => {
+    const out = [];
+    for (const f of fractions) {
+      if (out.length >= 4) break;
+      const x = Math.round(def.w * f);
+      const y = surfaceYAt(def.solids, x, def.h);
+      if (y === null) continue;
+      if (out.some((p) => Math.abs(p.x - x) < 64 && Math.abs(p.y - y) < 40)) continue;
+      out.push({ x, y: Math.round(y) });
+    }
+    return out;
+  };
+  const blue = left.length ? left.slice(0, 4) : sample([0.18, 0.08, 0.32, 0.04, 0.42]);
+  const red = right.length ? right.slice(0, 4) : sample([0.82, 0.92, 0.68, 0.96, 0.58]);
+  if (blue.length === 0) blue.push({ x: Math.round(def.w * 0.1), y: Math.round(def.h - 240) });
+  if (red.length === 0) red.push({ x: Math.round(def.w * 0.9), y: Math.round(def.h - 240) });
+  return { blue, red };
+}
+
+// 用地图定义生成可玩世界。不传参数时生成内置默认关卡。
 export function createWorld(rawDef) {
   const def = normalizeMapDef(rawDef || getBuiltinMapDef());
-  const builtin = def.id === BUILTIN_ID || def.builtin === true;
-  let spawnPoints;
-  let spawn;
-  let botSpawn;
-  if (builtin) {
-    spawn = { ...SPAWN };
-    spawnPoints = SPAWN_POINTS.map((s) => ({ ...s }));
-    botSpawn = { ...BOT_SPAWN };
-  } else {
-    spawnPoints = autoSpawnPoints(def);
-    spawn = { ...spawnPoints[0] };
-    // 人机出生点选离玩家初始点最远的那个
-    let far = null;
-    let farD = -1;
-    for (const p of spawnPoints.slice(1)) {
-      const d = Math.hypot(p.x - spawn.x, p.y - spawn.y);
-      if (d > farD) { farD = d; far = p; }
-    }
-    botSpawn = far ? { ...far } : { x: Math.max(40, spawn.x - 180), y: spawn.y };
+  const isDefaultBuiltin = def.id === BUILTIN_ID;
+  let ffa = def.spawns && def.spawns.ffa.length ? def.spawns.ffa.map((p) => ({ ...p })) : null;
+  if (!ffa || ffa.length === 0) {
+    ffa = isDefaultBuiltin ? SPAWN_POINTS.map((p) => ({ ...p })) : autoSpawnPoints(def);
   }
+  const spawn = { ...ffa[0] };
+  // 人机出生点选离玩家初始点最远的那个
+  let far = null;
+  let farD = -1;
+  for (const p of ffa.slice(1)) {
+    const d = Math.hypot(p.x - spawn.x, p.y - spawn.y);
+    if (d > farD) { farD = d; far = p; }
+  }
+  const botSpawn = far ? { ...far } : { x: Math.max(40, spawn.x - 180), y: spawn.y };
+
+  // 组队重生点：优先使用地图里自定义的蓝 / 红队出生点；未放置的一队自动补全（蓝左红右）
+  const autoTeam = autoTeamSpawns(def, ffa);
+  const customBlue = def.spawns && def.spawns.blue.length ? def.spawns.blue.map((p) => ({ ...p })) : null;
+  const customRed = def.spawns && def.spawns.red.length ? def.spawns.red.map((p) => ({ ...p })) : null;
+  const teamSpawns = {
+    blue: customBlue || (isDefaultBuiltin ? DEFAULT_TEAM_SPAWNS.blue.map((p) => ({ ...p })) : autoTeam.blue),
+    red: customRed || (isDefaultBuiltin ? DEFAULT_TEAM_SPAWNS.red.map((p) => ({ ...p })) : autoTeam.red),
+  };
 
   return {
-    id: builtin ? BUILTIN_ID : def.id || 'custom',
+    id: isDefaultBuiltin ? BUILTIN_ID : def.id || 'custom',
     name: def.name,
-    builtin,
+    builtin: isDefaultBuiltin,
+    preset: isBuiltinMapId(def.id) || def.builtin === true,
     bg: def.bg || 'night',
     w: def.w,
     h: def.h,
     spawn,
-    spawnPoints,
+    spawnPoints: ffa,
+    teamSpawns,
     botSpawn,
     solids: cloneMapDef(def).solids,
     props: def.props.map((p) => ({ ...p })),
-    lanterns: builtin ? LANTERNS.map((l) => ({ ...l })) : [],
+    lanterns: isDefaultBuiltin ? LANTERNS.map((l) => ({ ...l })) : [],
   };
 }

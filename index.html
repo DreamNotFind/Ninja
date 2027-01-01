@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.9.0</title>
+  <title>Ninja Arena · v1.10.0</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
@@ -117,7 +117,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.9.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.10.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
       <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
         <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
         <fieldset id="cs-fields">
@@ -162,7 +162,7 @@
           <span class="hb-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="9" height="7" rx="1.2" /><circle cx="17.2" cy="7.6" r="3.8" /><path d="M4 20l4.5-5 3.5 3.2L16 14l4 4.5" /></svg>
           </span>
-          <span class="hb-text"><b>地图编辑器</b><small>更大尺寸、8 种背景、15 种材质与树/箱子等模型</small></span>
+          <span class="hb-text"><b>地图编辑器</b><small>8 向缩放旋转、23 种材质、20 种模型与自定义重生点</small></span>
           <span class="hb-arrow" aria-hidden="true">→</span>
         </button>
         <button type="button" id="home-settings" class="home-btn">
@@ -321,12 +321,19 @@
       <aside class="ed-left">
         <h3 class="ed-side-title">工具</h3>
         <div id="ed-tools" class="ed-tools">
-          <button type="button" class="ed-tool active" data-tool="select" title="选择 / 移动 (1)">选择<kbd class="ed-k">1</kbd></button>
+          <button type="button" class="ed-tool active" data-tool="select" title="选择 / 移动 / 缩放 / 旋转 (1)">选择<kbd class="ed-k">1</kbd></button>
           <button type="button" class="ed-tool" data-tool="rect" title="矩形 (2)">矩形<kbd class="ed-k">2</kbd></button>
           <button type="button" class="ed-tool" data-tool="ellipse" title="圆 / 椭圆 (3)">椭圆<kbd class="ed-k">3</kbd></button>
           <button type="button" class="ed-tool" data-tool="poly" title="多边形 (4)">多边形<kbd class="ed-k">4</kbd></button>
           <button type="button" class="ed-tool" data-tool="prop" title="放置模型 (6)">模型<kbd class="ed-k">6</kbd></button>
+          <button type="button" class="ed-tool" data-tool="spawn" title="放置重生点 (7)">重生点<kbd class="ed-k">7</kbd></button>
           <button type="button" class="ed-tool" data-tool="eraser" title="橡皮擦 (5)">橡皮擦<kbd class="ed-k">5</kbd></button>
+        </div>
+        <div class="ed-spawn-label">重生点类型</div>
+        <div id="ed-spawn-kinds" class="ed-spawn-kinds" role="group" aria-label="重生点类型">
+          <button type="button" class="ed-spawn-kind active" data-spawn-kind="ffa" title="自由击杀模式的重生点；点击后自动切到重生点工具"><i class="dot"></i>自由击杀</button>
+          <button type="button" class="ed-spawn-kind" data-spawn-kind="blue" title="组队战斗蓝队重生点（建议放在地图左侧）；点击后自动切到重生点工具"><i class="dot"></i>蓝队</button>
+          <button type="button" class="ed-spawn-kind" data-spawn-kind="red" title="组队战斗红队重生点（建议放在地图右侧）；点击后自动切到重生点工具"><i class="dot"></i>红队</button>
         </div>
 
         <h3 class="ed-side-title">地图尺寸</h3>
@@ -395,7 +402,7 @@
           <span id="ed-count" class="ed-count"></span>
         </div>
         <div id="ed-list" class="ed-list"></div>
-        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图（含背景与模型）下载为 .json 或读回本机文件；内置默认地图不可删除。<br />模型只做装饰、不参与碰撞，地图与编辑器中均以 50% 透明度显示；选择工具下可点选 / 框选 / 拖动模型，按 F 水平翻转，Delete 删除。</p>
+        <p class="ed-note">「加载」把地图放进编辑器修改；「使用」立即用这张地图开始单人游戏。<br />「保存」存到浏览器本地（localStorage）；「导出文件 / 导入文件」把地图（含背景、模型与重生点）下载为 .json 或读回本机文件；内置地图不可删除、不可直接修改（保存时会另存为新地图）。<br />选择工具下选中图形后，可拖 8 个方形手柄缩放（Shift 等比）、拖顶部圆柄旋转（吸附 15°，Alt 自由），或按 [ / ] 旋转 15°（Shift 90°）；多选时只对图形生效。<br />重生点：工具「重生点 (7)」先在左侧选择「自由击杀 / 蓝队 / 红队」再点击画布放置；也可在选择工具下直接拖动标记调整，Delete 删除。组队战斗时蓝队在左侧重生点出生、红队在右侧出生；没自定义时未设置的一方会自动按左右半场生成。</p>
       </aside>
     </div>
   </div>
@@ -468,7 +475,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.9.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.10.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">

@@ -79,13 +79,33 @@ export function drawMapOverlay(ctx, view, world, match, local, camera, time, map
   }
   ctx.restore();
 
-  // 出生点
-  ctx.strokeStyle = 'rgba(94, 234, 212, 0.4)';
-  ctx.lineWidth = 1.2;
-  for (const sp of world.spawnPoints) {
-    ctx.beginPath();
-    ctx.arc(X(sp.x), Y(sp.y - 20), 4, 0, TAU);
-    ctx.stroke();
+  // 出生点：自由击杀显示普通重生点（青色）；组队模式显示蓝队（左侧）/ 红队（右侧）重生点
+  if (match.mode === 'teams' && world.teamSpawns) {
+    for (const [team, color] of [
+      ['blue', '#5aa7ff'],
+      ['red', '#ff6b78'],
+    ]) {
+      for (const sp of world.teamSpawns[team] || []) {
+        ctx.beginPath();
+        ctx.arc(X(sp.x), Y(sp.y - 20), 4.2, 0, TAU);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.55;
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.4)';
+    ctx.lineWidth = 1.2;
+    for (const sp of world.spawnPoints) {
+      ctx.beginPath();
+      ctx.arc(X(sp.x), Y(sp.y - 20), 4, 0, TAU);
+      ctx.stroke();
+    }
   }
 
   // 当前镜头视野

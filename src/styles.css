@@ -1662,6 +1662,54 @@ body.in-home #home { display: flex; }
   pointer-events: none;
 }
 .ed-tool.active .ed-k { border-color: rgba(94, 234, 212, 0.45); color: #8cf5e6; background: rgba(94, 234, 212, 0.1); }
+.ed-tool[data-tool="spawn"]::before {
+  width: 12px;
+  height: 13px;
+  margin-top: -6.5px;
+  left: 11px;
+  border: none;
+  background: currentColor;
+  clip-path: polygon(50% 0, 94% 34%, 80% 60%, 55% 76%, 55% 100%, 45% 100%, 45% 76%, 20% 60%, 6% 34%);
+}
+/* 重生点类型选择（自由击杀 / 蓝队 / 红队） */
+.ed-spawn-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: rgba(170, 188, 240, 0.55);
+  margin: 9px 2px 3px;
+}
+.ed-spawn-kinds { display: flex; flex-direction: column; gap: 4px; }
+.ed-spawn-kind {
+  --spawn-color: #5eead4;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 165, 240, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(214, 224, 255, 0.74);
+  font: 600 12px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.ed-spawn-kind[data-spawn-kind="blue"] { --spawn-color: #4da3ff; }
+.ed-spawn-kind[data-spawn-kind="red"] { --spawn-color: #ff5e6e; }
+.ed-spawn-kind .dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--spawn-color);
+  box-sizing: border-box;
+}
+.ed-spawn-kind:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.ed-spawn-kind.active { color: #fff; background: rgba(255, 255, 255, 0.06); border-color: var(--spawn-color); }
+.ed-spawn-kind.active .dot { background: var(--spawn-color); }
 
 .ed-side-note { font-size: 9.5px; font-weight: 500; letter-spacing: 0.4px; color: rgba(170, 188, 240, 0.42); margin-left: 5px; }
 

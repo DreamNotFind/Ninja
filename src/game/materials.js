@@ -76,6 +76,46 @@ export const MATERIALS = [
     desc: '亮闪闪的金砖墙，带耀眼的斜向高光',
     light: '#ffe089', dark: '#c08a1e', rim: '#fff6c4', mapColor: '#e9b53d',
   },
+  {
+    id: 'rust', name: '锈铁', tone: 'dark', tex: 'rust',
+    desc: '橙褐锈蚀铁板，剥落的漆面与铆钉',
+    light: '#8a5638', dark: '#331d14', rim: '#e8a475', mapColor: '#6f4630',
+  },
+  {
+    id: 'toxic', name: '毒沼', tone: 'dark', tex: 'toxic',
+    desc: '暗绿毒池，冒出荧绿气泡与黏稠垂流',
+    light: '#2f6b3a', dark: '#0c2418', rim: '#7dff8a', mapColor: '#245c34',
+  },
+  {
+    id: 'circuit', name: '电路', tone: 'dark', tex: 'circuit',
+    desc: '青色电路板，发光走线与焊点',
+    light: '#124a5c', dark: '#061822', rim: '#3ff0ff', mapColor: '#155a6b',
+  },
+  {
+    id: 'cosmic', name: '星域', tone: 'dark', tex: 'cosmic',
+    desc: '深邃星空，点缀繁星与星云',
+    light: '#2a2360', dark: '#080618', rim: '#c9a6ff', mapColor: '#241d55',
+  },
+  {
+    id: 'marble', name: '大理石', tone: 'light', tex: 'marble',
+    desc: '乳白大理石，带灰色与金色纹脉',
+    light: '#f6f3ea', dark: '#c2bcae', rim: '#ffffff', mapColor: '#dcd7ca',
+  },
+  {
+    id: 'bamboo', name: '竹壁', tone: 'light', tex: 'bamboo',
+    desc: '青翠竹竿一节节捆成墙',
+    light: '#c2de82', dark: '#6b8c3c', rim: '#f0ffd0', mapColor: '#93b45a',
+  },
+  {
+    id: 'coral', name: '珊瑚', tone: 'light', tex: 'coral',
+    desc: '粉橘珊瑚礁，多孔并伸出小枝',
+    light: '#ffc0a8', dark: '#c9625c', rim: '#ffe6da', mapColor: '#e58f82',
+  },
+  {
+    id: 'terracotta', name: '红陶', tone: 'light', tex: 'terracotta',
+    desc: '红陶瓦片层叠排列，质朴温暖',
+    light: '#e69163', dark: '#8e4528', rim: '#ffd4b4', mapColor: '#bf6c45',
+  },
 ];
 
 export const DEFAULT_MATERIAL = 'stone';

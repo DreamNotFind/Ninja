@@ -14,6 +14,14 @@ export const PROPS = [
   { id: 'crystal', name: '水晶簇', w: 86, h: 102, desc: '发光的科幻水晶' },
   { id: 'cactus', name: '仙人掌', w: 72, h: 122, desc: '带花的沙漠仙人掌' },
   { id: 'sign', name: '路牌', w: 72, h: 102, desc: '木质指向路牌' },
+  { id: 'deadTree', name: '枯树', w: 130, h: 200, desc: '枝干虬曲的枯树' },
+  { id: 'mushroom', name: '蘑菇丛', w: 70, h: 62, desc: '红伞白点的蘑菇丛' },
+  { id: 'tent', name: '帐篷', w: 152, h: 110, desc: '野外扎营的三角帐篷' },
+  { id: 'arch', name: '石拱门', w: 176, h: 196, desc: '藤蔓缠绕的古老石拱门' },
+  { id: 'statue', name: '忍者石像', w: 92, h: 176, desc: '持刀而立的石像' },
+  { id: 'fountain', name: '喷泉', w: 136, h: 148, desc: '水花潺潺的石雕喷泉' },
+  { id: 'balloon', name: '热气球', w: 118, h: 200, desc: '停在低空的热气球' },
+  { id: 'sunflower', name: '向日葵', w: 74, h: 136, desc: '向阳盛开的向日葵' },
 ];
 
 export const DEFAULT_PROP = 'tree';

@@ -1,8 +1,40 @@
 // 实体的几何判定（纯函数，无 DOM 依赖）：支持三种形状
-//   rect    —— 轴对齐矩形 { x, y, w, h }
-//   ellipse —— 椭圆 { cx, cy, rx, ry }
-//   poly    —— 任意多边形 { points: [{x,y}, ...] }（even-odd 填充规则）
-// 每个实体同时带有包围盒 x/y/w/h，方便粗筛与旧逻辑（人机、视野裁剪等）复用。
+//   rect    —— 矩形 { x, y, w, h, rot? }，rot 为绕中心旋转弧度（底盘坐标 x/y/w/h 仍为未旋转的轴对齐盒）
+//   ellipse —— 椭圆 { cx, cy, rx, ry, rot? }，rot 为绕中心旋转弧度
+//   poly    —— 任意多边形 { points: [{x,y}, ...] }（even-odd 填充规则；旋转直接作用在顶点上）
+// 每个实体同时带有包围盒 x/y/w/h，方便粗筛与旧逻辑（人机、视野裁剪等）复用；旋转形状的轴对齐包围盒用 shapeBounds 计算。
+
+// 形状的旋转角（仅矩形 / 椭圆；poly 旋转的是顶点本身）
+export function shapeRot(s) {
+  const shape = s.shape || 'rect';
+  if (shape !== 'rect' && shape !== 'ellipse') return 0;
+  return Number.isFinite(s.rot) && s.rot !== 0 ? s.rot : 0;
+}
+
+// 形状中心点
+export function shapeCenter(s) {
+  const shape = s.shape || 'rect';
+  if (shape === 'ellipse') return { x: s.cx, y: s.cy };
+  if (shape === 'poly') {
+    const b = shapeBounds(s);
+    return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  }
+  return { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+}
+
+// 世界坐标点 → 形状局部坐标（矩形 / 椭圆：反向旋转到轴对齐；poly 原样返回）
+function toLocal(s, px, py) {
+  const rot = shapeRot(s);
+  if (!rot) return [px, py];
+  const shape = s.shape || 'rect';
+  const cx = shape === 'ellipse' ? s.cx : s.x + s.w / 2;
+  const cy = shape === 'ellipse' ? s.cy : s.y + s.h / 2;
+  const dx = px - cx;
+  const dy = py - cy;
+  const c = Math.cos(-rot);
+  const sn = Math.sin(-rot);
+  return [cx + dx * c - dy * sn, cy + dx * sn + dy * c];
+}
 
 // 线段 (x0,y0)->(x1,y1) 与轴对齐矩形 r={x,y,w,h} 的首次相交参数 t ∈ [0,1]；不相交返回 -1
 export function segmentRect(x0, y0, x1, y1, r) {
@@ -60,12 +92,19 @@ export function polygonArea(pts) {
   return Math.abs(a) / 2;
 }
 
-// 形状包围盒（不依赖实体上缓存的 x/y/w/h）
+// 形状包围盒（不依赖实体上缓存的 x/y/w/h；矩形 / 椭圆旋转后返回旋转后的轴对齐包围盒）
 export function shapeBounds(s) {
-  if (s.shape === 'ellipse') {
-    return { x: s.cx - s.rx, y: s.cy - s.ry, w: s.rx * 2, h: s.ry * 2 };
+  const shape = s.shape || 'rect';
+  if (shape === 'ellipse') {
+    const rot = shapeRot(s);
+    if (!rot) return { x: s.cx - s.rx, y: s.cy - s.ry, w: s.rx * 2, h: s.ry * 2 };
+    const c = Math.cos(rot);
+    const sn = Math.sin(rot);
+    const hw = Math.sqrt((s.rx * c) ** 2 + (s.ry * sn) ** 2);
+    const hh = Math.sqrt((s.rx * sn) ** 2 + (s.ry * c) ** 2);
+    return { x: s.cx - hw, y: s.cy - hh, w: hw * 2, h: hh * 2 };
   }
-  if (s.shape === 'poly') {
+  if (shape === 'poly') {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const p of s.points) {
       if (p.x < minX) minX = p.x;
@@ -75,26 +114,124 @@ export function shapeBounds(s) {
     }
     return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
   }
-  return { x: s.x, y: s.y, w: s.w, h: s.h };
+  const rot = shapeRot(s);
+  if (!rot) return { x: s.x, y: s.y, w: s.w, h: s.h };
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  const c = Math.abs(Math.cos(rot));
+  const sn = Math.abs(Math.sin(rot));
+  const hw = (c * s.w + sn * s.h) / 2;
+  const hh = (sn * s.w + c * s.h) / 2;
+  return { x: cx - hw, y: cy - hh, w: hw * 2, h: hh * 2 };
+}
+
+// 粗筛用包围盒：未旋转的矩形 / 椭圆直接复用其 x/y/w/h 字段，旋转形状与多边形取真实包围盒
+export function solidBounds(s) {
+  const shape = s.shape || 'rect';
+  if (shape !== 'poly' && !shapeRot(s)) return s;
+  return shapeBounds(s);
 }
 
 // 点是否在实心形状内（编辑器拾取用，边界算在内）
 export function solidContainsPoint(s, px, py) {
-  if (s.shape === 'ellipse') {
-    const dx = (px - s.cx) / s.rx;
-    const dy = (py - s.cy) / s.ry;
-    return dx * dx + dy * dy <= 1 + 1e-9;
-  }
-  if (s.shape === 'poly') {
+  const shape = s.shape || 'rect';
+  if (shape === 'poly') {
     return pointInPoly(s.points, px, py);
   }
-  return px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h;
+  const [lx, ly] = toLocal(s, px, py);
+  if (shape === 'ellipse') {
+    const dx = (lx - s.cx) / s.rx;
+    const dy = (ly - s.cy) / s.ry;
+    return dx * dx + dy * dy <= 1 + 1e-9;
+  }
+  return lx >= s.x && lx <= s.x + s.w && ly >= s.y && ly <= s.y + s.h;
+}
+
+// 旋转矩形（OBB）与轴对齐盒子是否严格重叠：分离轴定理
+function obbIntersectsBox(s, rot, x0, y0, x1, y1) {
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  const hw = s.w / 2;
+  const hh = s.h / 2;
+  const c = Math.cos(rot);
+  const sn = Math.sin(rot);
+  const ux = [c, sn];
+  const uy = [-sn, c];
+  const bcx = (x0 + x1) / 2;
+  const bcy = (y0 + y1) / 2;
+  const bw = (x1 - x0) / 2;
+  const bh = (y1 - y0) / 2;
+  const dx = bcx - cx;
+  const dy = bcy - cy;
+  // 4 条候选分离轴：盒子两轴 + 矩形两轴
+  const axes = [
+    [1, 0, hw, hh],
+    [0, 1, hw, hh],
+  ];
+  for (const [ax, ay] of axes) {
+    const r1 = hw * Math.abs(ax * ux[0] + ay * ux[1]) + hh * Math.abs(ax * uy[0] + ay * uy[1]);
+    const r2 = bw * Math.abs(ax) + bh * Math.abs(ay);
+    if (Math.abs(dx * ax + dy * ay) >= r1 + r2) return false;
+  }
+  for (const [ax, ay] of [ux, uy]) {
+    const r1 = hw * Math.abs(ax * ux[0] + ay * ux[1]) + hh * Math.abs(ax * uy[0] + ay * uy[1]);
+    const r2 = bw * Math.abs(ax) + bh * Math.abs(ay);
+    if (Math.abs(dx * ax + dy * ay) >= r1 + r2) return false;
+  }
+  return true;
+}
+
+// 旋转椭圆与轴对齐盒子是否严格重叠：把盒子逆变换到椭圆局部并归一化成单位圆空间，判定凸四边形与单位圆是否相交
+function ellipseIntersectsBox(s, rot, x0, y0, x1, y1) {
+  const c = Math.cos(-rot);
+  const sn = Math.sin(-rot);
+  const quad = [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ].map(([px, py]) => {
+    const dx = px - s.cx;
+    const dy = py - s.cy;
+    const lx = dx * c - dy * sn;
+    const ly = dx * sn + dy * c;
+    return [lx / s.rx, ly / s.ry];
+  });
+  // 原点在四边形内（even-odd）→ 相交
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    const [xi, yi] = quad[i];
+    const [xj, yj] = quad[j];
+    if ((yi > 0) !== (yj > 0) && 0 < ((xj - xi) * (0 - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  if (inside) return true;
+  // 否则看原点到四边形任一边的最短距离是否 < 1（严格在单位圆内）
+  let best = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = quad[i];
+    const [bx, by] = quad[(i + 1) % 4];
+    const ex = bx - ax;
+    const ey = by - ay;
+    const len2 = ex * ex + ey * ey;
+    let t = len2 > 1e-12 ? -(ax * ex + ay * ey) / len2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = ax + ex * t;
+    const qy = ay + ey * t;
+    const d2 = qx * qx + qy * qy;
+    if (d2 < best) best = d2;
+  }
+  return best < 1 - 1e-9;
 }
 
 // 实心形状与盒子（x0<=x1, y0<=y1）是否严格重叠（只接触边界不算）
 export function solidIntersectsBox(s, x0, y0, x1, y1) {
-  if (x1 <= s.x || x0 >= s.x + s.w || y1 <= s.y || y0 >= s.y + s.h) return false;
   const shape = s.shape || 'rect';
+  const rot = shapeRot(s);
+  if (rot) {
+    if (shape === 'rect') return obbIntersectsBox(s, rot, x0, y0, x1, y1);
+    if (shape === 'ellipse') return ellipseIntersectsBox(s, rot, x0, y0, x1, y1);
+  }
+  if (x1 <= s.x || x0 >= s.x + s.w || y1 <= s.y || y0 >= s.y + s.h) return false;
   if (shape === 'rect') return true;
 
   if (shape === 'ellipse') {
@@ -129,9 +266,21 @@ export function solidIntersectsBox(s, x0, y0, x1, y1) {
 // 线段与实心形状的首次相交参数 t ∈ [0,1]，不相交返回 -1（起点在形状内返回 0）
 export function segmentSolid(s, x0, y0, x1, y1) {
   const shape = s.shape || 'rect';
-  if (shape === 'rect') return segmentRect(x0, y0, x1, y1, s);
+  if (shape === 'rect') {
+    const rot = shapeRot(s);
+    if (rot) {
+      [x0, y0] = toLocal(s, x0, y0);
+      [x1, y1] = toLocal(s, x1, y1);
+    }
+    return segmentRect(x0, y0, x1, y1, s);
+  }
 
   if (shape === 'ellipse') {
+    const rot = shapeRot(s);
+    if (rot) {
+      [x0, y0] = toLocal(s, x0, y0);
+      [x1, y1] = toLocal(s, x1, y1);
+    }
     const px = (x0 - s.cx) / s.rx;
     const py = (y0 - s.cy) / s.ry;
     const c = px * px + py * py - 1;
@@ -174,8 +323,14 @@ export function segmentSolid(s, x0, y0, x1, y1) {
 
 // 在横坐标 x 处，形状的最上表面 y（不在横向范围内返回 null）。人机找落脚面/探路用。
 export function shapeTopAt(s, x) {
-  if (x < s.x || x > s.x + s.w) return null;
   const shape = s.shape || 'rect';
+  if (shapeRot(s)) {
+    // 旋转后的矩形 / 椭圆：从高处竖直向下打一条射线，首次命中点即顶面
+    const yTop = -100000;
+    const t = segmentSolid(s, x, yTop, x, 100000);
+    return t >= 0 ? yTop + t * 200000 : null;
+  }
+  if (x < s.x || x > s.x + s.w) return null;
   if (shape === 'rect') return s.y;
   if (shape === 'ellipse') {
     if (x < s.cx - s.rx || x > s.cx + s.rx) return null;

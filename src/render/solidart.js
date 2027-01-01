@@ -4,9 +4,26 @@ import { TAU } from '../core/math.js';
 import { getMaterial } from '../game/materials.js';
 
 // 把实体轮廓描成当前路径（不 fill/stroke），调用方按需 fill/clip/stroke
+// 旋转的矩形 / 椭圆先在本地坐标建路径再通过画布变换落到世界坐标（路径点按当时变换固化）
 export function traceSolidPath(ctx, s) {
-  ctx.beginPath();
   const shape = s.shape || 'rect';
+  const rot = (shape === 'rect' || shape === 'ellipse') && Number.isFinite(s.rot) ? s.rot : 0;
+  if (rot) {
+    ctx.beginPath();
+    ctx.save();
+    if (shape === 'ellipse') {
+      ctx.translate(s.cx, s.cy);
+      ctx.rotate(rot);
+      ctx.ellipse(0, 0, s.rx, s.ry, 0, 0, TAU);
+    } else {
+      ctx.translate(s.x + s.w / 2, s.y + s.h / 2);
+      ctx.rotate(rot);
+      ctx.rect(-s.w / 2, -s.h / 2, s.w, s.h);
+    }
+    ctx.restore();
+    return;
+  }
+  ctx.beginPath();
   if (shape === 'ellipse') {
     ctx.ellipse(s.cx, s.cy, s.rx, s.ry, 0, 0, TAU);
   } else if (shape === 'poly') {
@@ -26,6 +43,22 @@ export function traceSolidPath(ctx, s) {
 export function drawSolid(ctx, s, opts = {}) {
   const mat = s.mat || 'stone';
   const shape = s.shape || 'rect';
+  const rot = (shape === 'rect' || shape === 'ellipse') && Number.isFinite(s.rot) ? s.rot : 0;
+  if (rot) {
+    // 旋转形状：变换到以中心为原点的本地坐标系，复用同一套材质画法（纹理随形状一起旋转）
+    ctx.save();
+    if (shape === 'ellipse') {
+      ctx.translate(s.cx, s.cy);
+      ctx.rotate(rot);
+      drawSolid(ctx, { ...s, shape: 'ellipse', cx: 0, cy: 0, x: -s.rx, y: -s.ry, w: s.rx * 2, h: s.ry * 2, rot: 0 }, opts);
+    } else {
+      ctx.translate(s.x + s.w / 2, s.y + s.h / 2);
+      ctx.rotate(rot);
+      drawSolid(ctx, { ...s, shape: 'rect', x: -s.w / 2, y: -s.h / 2, w: s.w, h: s.h, rot: 0 }, opts);
+    }
+    ctx.restore();
+    return;
+  }
   if (shape === 'rect' && LEGACY[mat]) {
     LEGACY[mat](ctx, s);
     return;
@@ -270,6 +303,14 @@ function drawGeneric(ctx, s, matId, strokeScale) {
     case 'obsidian': textureObsidian(ctx, x, y, w, h); break;
     case 'lava': textureLava(ctx, x, y, w, h); break;
     case 'neon': textureNeon(ctx, x, y, w, h); break;
+    case 'rust': textureRust(ctx, x, y, w, h); break;
+    case 'toxic': textureToxic(ctx, x, y, w, h); break;
+    case 'circuit': textureCircuit(ctx, x, y, w, h); break;
+    case 'cosmic': textureCosmic(ctx, x, y, w, h); break;
+    case 'marble': textureMarble(ctx, x, y, w, h); break;
+    case 'bamboo': textureBamboo(ctx, x, y, w, h); break;
+    case 'coral': textureCoral(ctx, x, y, w, h); break;
+    case 'terracotta': textureTerracotta(ctx, x, y, w, h); break;
     case 'stone':
     default: textureStone(ctx, x, y, w, h); break;
   }
@@ -891,5 +932,379 @@ function textureMetal(ctx, x, y, w, h) {
     ctx.moveTo(x + 4, y + h * 0.45);
     ctx.lineTo(x + w - 4, y + h * 0.45);
     ctx.stroke();
+  }
+}
+
+// ---------- 第二批材质纹理：暗色系（锈铁 / 毒沼 / 电路 / 星域）与亮色系（大理石 / 竹壁 / 珊瑚 / 红陶） ----------
+
+// 锈铁：分块铁板 + 剥落锈斑 + 锈水流痕 + 四角铆钉
+function textureRust(ctx, x, y, w, h) {
+  const pw = 96;
+  const ph = 64;
+  const cols = Math.min(30, Math.ceil(w / pw) + 1);
+  const rows = Math.min(24, Math.ceil(h / ph) + 1);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * ph;
+    if (yy > y + h) break;
+    for (let c = 0; c < cols; c++) {
+      const xx = x + c * pw + (r % 2 ? pw / 2 : 0);
+      if (xx > x + w) break;
+      // 板缝
+      ctx.fillStyle = 'rgba(18, 8, 5, 0.5)';
+      ctx.fillRect(xx, yy, 2, Math.min(ph, y + h - yy));
+      ctx.fillStyle = 'rgba(255, 196, 140, 0.08)';
+      ctx.fillRect(xx + 2, yy, 1.5, Math.min(ph, y + h - yy));
+      // 铆钉
+      const rx0 = xx + 8;
+      const ry0 = yy + 8;
+      if (rx0 > x && rx0 < x + w && ry0 < y + h) {
+        ctx.fillStyle = 'rgba(24, 12, 8, 0.7)';
+        ctx.beginPath();
+        ctx.arc(rx0, ry0, 2.2, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 210, 160, 0.45)';
+        ctx.beginPath();
+        ctx.arc(rx0 - 0.7, ry0 - 0.7, 0.9, 0, TAU);
+        ctx.fill();
+      }
+    }
+  }
+  // 锈斑
+  const seed = Math.round(x * 0.17) + Math.round(y * 0.23) * 5;
+  const n = Math.min(26, Math.max(5, Math.round((w + h) / 70)));
+  for (let i = 0; i < n; i++) {
+    const cx = x + hash2(i * 3 + 1, seed) * w;
+    const cy = y + hash2(i * 3 + 2, seed + 7) * h;
+    const rad = 10 + hash2(i * 3 + 3, seed + 13) * Math.min(42, Math.max(14, Math.min(w, h) * 0.35));
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    g.addColorStop(0, 'rgba(224, 122, 54, 0.42)');
+    g.addColorStop(0.55, 'rgba(150, 66, 30, 0.28)');
+    g.addColorStop(1, 'rgba(90, 36, 14, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, TAU);
+    ctx.fill();
+  }
+  // 锈水流痕
+  ctx.strokeStyle = 'rgba(255, 170, 100, 0.18)';
+  ctx.lineWidth = 2;
+  const drips = Math.min(12, Math.max(3, Math.round(w / 90)));
+  for (let i = 0; i < drips; i++) {
+    const dx = x + hash2(i * 5 + 2, seed + 3) * w;
+    const dy = y + hash2(i * 5 + 4, seed + 9) * h * 0.7;
+    const len = 14 + hash2(i * 5 + 5, seed + 11) * 40;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy);
+    ctx.lineTo(dx + 1, Math.min(y + h - 2, dy + len));
+    ctx.stroke();
+  }
+}
+
+// 毒沼：深绿毒液 + 荧绿气泡（带高光）+ 黏稠垂流
+function textureToxic(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.21) + Math.round(y * 0.19) * 7;
+  // 毒液波纹
+  ctx.strokeStyle = 'rgba(125, 255, 138, 0.14)';
+  ctx.lineWidth = 2;
+  for (let r = 0; r < 10; r++) {
+    const yy = y + 14 + r * 26;
+    if (yy > y + h) break;
+    ctx.beginPath();
+    for (let xx = x; xx <= x + w; xx += 26) {
+      const oy = Math.sin(xx * 0.04 + r * 1.4) * 3.5;
+      if (xx === x) ctx.moveTo(xx, yy + oy);
+      else ctx.lineTo(xx, yy + oy);
+    }
+    ctx.stroke();
+  }
+  // 气泡
+  const n = Math.min(34, Math.max(6, Math.round((w + h) / 52)));
+  for (let i = 0; i < n; i++) {
+    const cx = x + hash2(i * 3 + 1, seed) * w;
+    const cy = y + hash2(i * 3 + 2, seed + 5) * h;
+    const rad = 3 + hash2(i * 3 + 3, seed + 11) * 9;
+    const g = ctx.createRadialGradient(cx - rad * 0.3, cy - rad * 0.3, 0, cx, cy, rad);
+    g.addColorStop(0, 'rgba(210, 255, 170, 0.65)');
+    g.addColorStop(0.45, 'rgba(125, 255, 138, 0.35)');
+    g.addColorStop(1, 'rgba(30, 90, 40, 0.05)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(160, 255, 160, 0.4)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 220, 0.7)';
+    ctx.beginPath();
+    ctx.arc(cx - rad * 0.32, cy - rad * 0.32, Math.max(0.8, rad * 0.18), 0, TAU);
+    ctx.fill();
+  }
+  // 垂流
+  const drips = Math.min(10, Math.max(3, Math.round(w / 110)));
+  for (let i = 0; i < drips; i++) {
+    const dx = x + hash2(i * 7 + 3, seed + 17) * w;
+    const dy = y + hash2(i * 7 + 4, seed + 23) * h * 0.6;
+    const len = 18 + hash2(i * 7 + 5, seed + 29) * 46;
+    ctx.fillStyle = 'rgba(125, 255, 138, 0.22)';
+    rr(ctx, dx - 2.5, dy, 5, len, 2.5);
+    ctx.fill();
+  }
+}
+
+// 电路：暗青基板 + 折线走线 + 焊盘节点 + 芯片方框
+function textureCircuit(ctx, x, y, w, h) {
+  const step = 26;
+  const seed = Math.round(x * 0.11) + Math.round(y * 0.13) * 5;
+  const cols = Math.min(60, Math.ceil(w / step) + 1);
+  const rows = Math.min(44, Math.ceil(h / step) + 1);
+  ctx.lineCap = 'square';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const hv = hash2(c * 3 + 1, r * 5 + seed);
+      if (hv < 0.42) continue;
+      const sx = x + c * step + 4;
+      const sy = y + r * step + 4;
+      if (sx > x + w || sy > y + h) continue;
+      const horiz = hash2(c + 7, r + 13 + seed) > 0.5;
+      const len = step * (hv > 0.8 ? 2 : 1);
+      ctx.strokeStyle = hv > 0.78 ? 'rgba(110, 247, 255, 0.5)' : 'rgba(63, 240, 255, 0.28)';
+      ctx.lineWidth = hv > 0.78 ? 2.2 : 1.5;
+      ctx.beginPath();
+      if (horiz) {
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(Math.min(x + w, sx + len), sy);
+        ctx.lineTo(Math.min(x + w, sx + len), Math.min(y + h, sy + step * 0.5));
+      } else {
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx, Math.min(y + h, sy + len));
+        ctx.lineTo(Math.min(x + w, sx + step * 0.5), Math.min(y + h, sy + len));
+      }
+      ctx.stroke();
+      // 焊盘
+      if (hv > 0.62) {
+        ctx.fillStyle = 'rgba(160, 255, 240, 0.7)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.2, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 40, 50, 0.7)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+  }
+  // 芯片
+  const chips = Math.min(6, Math.max(1, Math.round((w * h) / 120000)));
+  for (let i = 0; i < chips; i++) {
+    const cx = x + hash2(i + 31, seed) * w;
+    const cy = y + hash2(i + 41, seed) * h;
+    const cw = 26 + hash2(i + 51, seed) * 22;
+    const ch = 18 + hash2(i + 61, seed) * 14;
+    ctx.fillStyle = 'rgba(6, 18, 26, 0.82)';
+    rr(ctx, cx, cy, cw, ch, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(63, 240, 255, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(63, 240, 255, 0.5)';
+    for (let k = 0; k < 4; k++) {
+      ctx.fillRect(cx + 4 + k * 6, cy - 2.5, 2.5, 3);
+      ctx.fillRect(cx + 4 + k * 6, cy + ch - 0.5, 2.5, 3);
+    }
+  }
+}
+
+// 星域：深空底色 + 星云光团 + 繁星与十字星芒
+function textureCosmic(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.13) + Math.round(y * 0.17) * 5;
+  const neb = Math.min(5, Math.max(2, Math.round((w * h) / 160000)));
+  for (let i = 0; i < neb; i++) {
+    const cx = x + hash2(i * 4 + 1, seed) * w;
+    const cy = y + hash2(i * 4 + 2, seed + 7) * h;
+    const rad = Math.min(Math.max(w, h) * 0.6, 60 + hash2(i * 4 + 3, seed + 11) * 140);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    const purple = i % 2 === 0;
+    g.addColorStop(0, purple ? 'rgba(170, 110, 255, 0.3)' : 'rgba(80, 170, 255, 0.24)');
+    g.addColorStop(0.5, purple ? 'rgba(110, 60, 200, 0.14)' : 'rgba(50, 100, 200, 0.1)');
+    g.addColorStop(1, 'rgba(16, 10, 46, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, TAU);
+    ctx.fill();
+  }
+  // 星星
+  const n = Math.min(110, Math.max(14, Math.round((w + h) / 18)));
+  for (let i = 0; i < n; i++) {
+    const sx = x + hash2(i * 5 + 1, seed + 3) * w;
+    const sy = y + hash2(i * 5 + 2, seed + 9) * h;
+    const hv = hash2(i * 5 + 3, seed + 13);
+    const rad = hv > 0.9 ? 2.2 : 0.7 + hv * 1.1;
+    const tint = hv > 0.8 ? 'rgba(255, 226, 180, 0.95)' : hv > 0.55 ? 'rgba(190, 220, 255, 0.9)' : 'rgba(240, 235, 255, 0.8)';
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    ctx.arc(sx, sy, rad, 0, TAU);
+    ctx.fill();
+    if (hv > 0.93) {
+      ctx.strokeStyle = 'rgba(230, 225, 255, 0.65)';
+      ctx.lineWidth = 1;
+      const r2 = 5 + hv * 4;
+      ctx.beginPath();
+      ctx.moveTo(sx - r2, sy);
+      ctx.lineTo(sx + r2, sy);
+      ctx.moveTo(sx, sy - r2);
+      ctx.lineTo(sx, sy + r2);
+      ctx.stroke();
+    }
+  }
+}
+
+// 大理石：乳白底 + 灰色云纹 + 金色细脉
+function textureMarble(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.27) + Math.round(y * 0.31) * 3;
+  // 浅灰云斑
+  const mottles = Math.min(16, Math.max(4, Math.round((w + h) / 70)));
+  for (let i = 0; i < mottles; i++) {
+    const cx = x + hash2(i * 3 + 1, seed) * w;
+    const cy = y + hash2(i * 3 + 2, seed + 5) * h;
+    const rx = 30 + hash2(i * 3 + 3, seed + 9) * Math.min(90, w * 0.4);
+    const ry = 12 + hash2(i * 3 + 1, seed + 13) * Math.min(40, h * 0.4);
+    ctx.fillStyle = i % 2 ? 'rgba(170, 170, 165, 0.10)' : 'rgba(255, 255, 255, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, hash2(i, seed) * Math.PI, 0, TAU);
+    ctx.fill();
+  }
+  // 纹脉（灰 + 金）
+  const veins = Math.min(9, Math.max(3, Math.round((w + h) / 110)));
+  for (let v = 0; v < veins; v++) {
+    const gold = v % 3 === 0;
+    const sx = x + hash2(v * 7 + 1, seed + 21) * w;
+    const sy = y + hash2(v * 7 + 2, seed + 27) * h;
+    const segs = 6;
+    let ang = (hash2(v * 7 + 3, seed + 33) - 0.5) * 1.4;
+    let cx = sx;
+    let cy = sy;
+    ctx.strokeStyle = gold ? 'rgba(214, 168, 78, 0.55)' : 'rgba(110, 110, 118, 0.32)';
+    ctx.lineWidth = gold ? 2 : 1.3 + hash2(v, seed) * 1.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < segs; s++) {
+      ang += (hash2(v * 11 + s, seed + 41) - 0.5) * 0.9;
+      const len = 26 + hash2(v * 13 + s, seed + 47) * 34;
+      cx = clampN(cx + Math.cos(ang) * len, x, x + w);
+      cy = clampN(cy + Math.sin(ang) * len * 0.6, y, y + h);
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+    if (gold) {
+      ctx.strokeStyle = 'rgba(255, 240, 190, 0.55)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+  }
+}
+
+// 竹壁：竖向竹竿 + 竹节 + 受光条
+function textureBamboo(ctx, x, y, w, h) {
+  const bw = 24;
+  const cols = Math.min(40, Math.ceil(w / bw) + 1);
+  for (let c = 0; c < cols; c++) {
+    const xx = x + c * bw;
+    if (xx > x + w) break;
+    // 竹竿间隔阴影
+    ctx.fillStyle = 'rgba(40, 62, 20, 0.3)';
+    ctx.fillRect(xx, y, 2, h);
+    // 竿身受光
+    ctx.fillStyle = 'rgba(255, 255, 220, 0.2)';
+    ctx.fillRect(xx + 5, y, 4, h);
+    ctx.fillStyle = 'rgba(40, 62, 20, 0.14)';
+    ctx.fillRect(xx + bw - 6, y, 4, h);
+    // 竹节
+    const off = Math.round(hash2(c * 7 + 1, 13) * 30);
+    for (let yy = y + 18 + off; yy < y + h; yy += 46) {
+      ctx.fillStyle = 'rgba(45, 66, 22, 0.55)';
+      ctx.fillRect(xx, yy, bw, 3);
+      ctx.fillStyle = 'rgba(240, 255, 208, 0.5)';
+      ctx.fillRect(xx + 1, yy - 1.5, bw - 2, 1.6);
+    }
+  }
+}
+
+// 珊瑚：粉橘底 + 多孔斑点 + 枝杈
+function textureCoral(ctx, x, y, w, h) {
+  const seed = Math.round(x * 0.23) + Math.round(y * 0.29) * 7;
+  // 多孔斑点
+  const pores = Math.min(90, Math.max(14, Math.round((w + h) / 14)));
+  for (let i = 0; i < pores; i++) {
+    const px = x + hash2(i * 3 + 1, seed) * w;
+    const py = y + hash2(i * 3 + 2, seed + 5) * h;
+    const rad = 1.2 + hash2(i * 3 + 3, seed + 11) * 2.6;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 232, 220, 0.45)' : 'rgba(150, 52, 62, 0.32)';
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, TAU);
+    ctx.fill();
+  }
+  // 珊瑚枝杈
+  const n = Math.min(10, Math.max(3, Math.round((w + h) / 100)));
+  for (let i = 0; i < n; i++) {
+    const bx = x + hash2(i * 7 + 3, seed + 17) * w;
+    const by = y + hash2(i * 7 + 4, seed + 23) * h;
+    const ang = -0.6 + hash2(i * 7 + 5, seed + 29) * 1.2;
+    const len = 18 + hash2(i * 7 + 6, seed + 31) * Math.min(42, h * 0.4);
+    ctx.strokeStyle = 'rgba(255, 214, 196, 0.42)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.sin(ang) * len, by - Math.cos(ang) * len);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(170, 64, 66, 0.35)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(bx + Math.sin(ang) * 4, by - Math.cos(ang) * 4);
+    ctx.lineTo(bx + Math.sin(ang) * len, by - Math.cos(ang) * len);
+    ctx.stroke();
+    // 分叉小球
+    ctx.fillStyle = 'rgba(255, 226, 210, 0.65)';
+    ctx.beginPath();
+    ctx.arc(bx + Math.sin(ang) * len, by - Math.cos(ang) * len, 3.2, 0, TAU);
+    ctx.fill();
+  }
+}
+
+// 红陶：层叠的弧形陶瓦
+function textureTerracotta(ctx, x, y, w, h) {
+  const tw = 36;
+  const th = 26;
+  const cols = Math.min(46, Math.ceil(w / tw) + 2);
+  const rows = Math.min(40, Math.ceil(h / th) + 1);
+  for (let r = 0; r < rows; r++) {
+    const yy = y + r * th;
+    if (yy >= y + h) break;
+    const shift = r % 2 ? tw / 2 : 0;
+    for (let c = 0; c < cols; c++) {
+      const xx = x + c * tw + shift - tw;
+      if (xx > x + w) break;
+      if (xx + tw < x) continue;
+      const g = ctx.createLinearGradient(xx, 0, xx + tw, 0);
+      g.addColorStop(0, 'rgba(90, 34, 14, 0.35)');
+      g.addColorStop(0.35, 'rgba(255, 208, 170, 0.3)');
+      g.addColorStop(0.7, 'rgba(255, 190, 150, 0.08)');
+      g.addColorStop(1, 'rgba(90, 34, 14, 0.38)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(xx, yy);
+      ctx.lineTo(xx + tw, yy);
+      ctx.lineTo(xx + tw, yy + th - 6);
+      ctx.quadraticCurveTo(xx + tw / 2, yy + th + 4, xx, yy + th - 6);
+      ctx.closePath();
+      ctx.fill();
+      // 瓦片下沿暗线
+      ctx.strokeStyle = 'rgba(80, 28, 12, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(xx + 1, yy + th - 6);
+      ctx.quadraticCurveTo(xx + tw / 2, yy + th + 4, xx + tw - 1, yy + th - 6);
+      ctx.stroke();
+    }
   }
 }

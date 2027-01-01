@@ -1,7 +1,7 @@
 // 地图本地存储：用户保存的地图列表 + 当前使用的地图 id（localStorage，读写失败时退回内存）
 // localStorage 不可用（隐私模式/Node 测试）时用内存 Map 兜底，接口行为一致。
 import { normalizeMapDef, cloneMapDef, BUILTIN_ID, NAME_MAX } from '../game/mapdef.js';
-import { getBuiltinMapDef } from '../game/world.js';
+import { getBuiltinMapDef, listBuiltinMapDefs, isBuiltinMapId } from '../game/world.js';
 
 export const MAPS_KEY = 'ninja.maps.v1';
 export const CURRENT_KEY = 'ninja.currentMap.v1';
@@ -40,7 +40,7 @@ function newId(existing) {
   for (let tries = 0; tries < 50; tries++) {
     seq = (seq + 1) % 1296;
     const id = 'm' + Date.now().toString(36) + seq.toString(36).padStart(2, '0');
-    if (id !== BUILTIN_ID && !existing.has(id)) return id;
+    if (!isBuiltinMapId(id) && !existing.has(id)) return id;
   }
   return 'm' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
 }
@@ -58,7 +58,7 @@ function loadUser() {
   const out = [];
   for (const item of arr) {
     if (!item || typeof item !== 'object') continue;
-    if (typeof item.id !== 'string' || !item.id || item.id === BUILTIN_ID || seen.has(item.id)) continue;
+    if (typeof item.id !== 'string' || !item.id || isBuiltinMapId(item.id) || seen.has(item.id)) continue;
     const def = normalizeMapDef(item);
     def.id = item.id;
     if (!Number.isFinite(def.updatedAt)) def.updatedAt = 0;
@@ -89,18 +89,23 @@ export function listUserMaps() {
   return loadUser().map((d) => cloneMapDef(d));
 }
 
-// 编辑器右侧列表：内置地图在最前，其余按更新时间倒序
+// 编辑器右侧列表：内置地图（默认 + 精选预设）在前，其余按更新时间倒序
 export function listMaps() {
-  const builtin = getBuiltin();
-  builtin.updatedAt = 0;
-  return [builtin, ...listUserMaps()];
+  const builtins = listBuiltinMapDefs();
+  for (const b of builtins) b.updatedAt = 0;
+  return [...builtins, ...listUserMaps()];
 }
 
 export function getMap(id) {
-  if (id === BUILTIN_ID) return getBuiltin();
+  if (isBuiltinMapId(id)) return getBuiltinMapDef(id);
   if (typeof id !== 'string') return null;
   const found = loadUser().find((d) => d.id === id);
   return found ? cloneMapDef(found) : null;
+}
+
+// 内置地图不可覆盖修改：保存时一律另存为新地图
+export function isBuiltinId(id) {
+  return isBuiltinMapId(id);
 }
 
 // 保存地图：已有 id 则更新，否则（或内置）分配新 id 新增。返回带 id/updatedAt 的副本
@@ -108,8 +113,8 @@ export function saveMap(def) {
   const list = loadUser();
   const existing = new Set(list.map((d) => d.id));
   let id = def && typeof def.id === 'string' ? def.id : '';
-  let index = id && id !== BUILTIN_ID ? list.findIndex((d) => d.id === id) : -1;
-  if (!id || id === BUILTIN_ID) {
+  let index = id && !isBuiltinMapId(id) ? list.findIndex((d) => d.id === id) : -1;
+  if (!id || isBuiltinMapId(id)) {
     id = newId(existing);
     index = -1;
   }
@@ -123,6 +128,7 @@ export function saveMap(def) {
   });
   out.id = id;
   out.updatedAt = now;
+  delete out.builtin;
   if (index >= 0) list[index] = out;
   else {
     list.unshift(out);
@@ -134,11 +140,11 @@ export function saveMap(def) {
 }
 
 export function canDelete(id) {
-  return id !== BUILTIN_ID && loadUser().some((d) => d.id === id);
+  return !isBuiltinMapId(id) && loadUser().some((d) => d.id === id);
 }
 
 export function deleteMap(id) {
-  if (id === BUILTIN_ID) return false;
+  if (isBuiltinMapId(id)) return false;
   const list = loadUser();
   const next = list.filter((d) => d.id !== id);
   if (next.length === list.length) return false;
@@ -150,13 +156,13 @@ export function deleteMap(id) {
 
 export function getCurrentId() {
   const id = readRaw(CURRENT_KEY);
-  if (id === BUILTIN_ID) return BUILTIN_ID;
+  if (isBuiltinMapId(id)) return id;
   if (typeof id === 'string' && loadUser().some((d) => d.id === id)) return id;
   return BUILTIN_ID;
 }
 
 export function setCurrent(id) {
-  if (id !== BUILTIN_ID && !loadUser().some((d) => d.id === id)) return false;
+  if (!isBuiltinMapId(id) && !loadUser().some((d) => d.id === id)) return false;
   writeRaw(CURRENT_KEY, id);
   return true;
 }
@@ -185,6 +191,7 @@ export function serializeMapFile(def) {
       bg: d.bg,
       solids: d.solids,
       props: d.props,
+      spawns: d.spawns,
     },
     null,
     2
@@ -203,7 +210,7 @@ export function parseMapFile(text) {
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '不是地图文件' };
   if (!Array.isArray(raw.solids)) return { ok: false, error: '不是地图文件：缺少图形列表' };
-  const def = normalizeMapDef({ name: raw.name, w: raw.w, h: raw.h, bg: raw.bg, solids: raw.solids, props: raw.props });
+  const def = normalizeMapDef({ name: raw.name, w: raw.w, h: raw.h, bg: raw.bg, solids: raw.solids, props: raw.props, spawns: raw.spawns });
   if (def.solids.length === 0) return { ok: false, error: '文件里没有可用的图形' };
   def.id = null;
   return { ok: true, def };
@@ -221,6 +228,7 @@ export const mapstore = {
   FILE_FORMAT,
   FILE_VERSION,
   getBuiltin,
+  isBuiltinId,
   listMaps,
   listUserMaps,
   getMap,
