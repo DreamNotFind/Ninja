@@ -307,6 +307,7 @@ const menu = createMenu({
     applySettings();
     saveSettings();
   },
+  onSliderPreview: (which) => audio.previewSlider(which),
   palette: { front: '#f7f2e6', back: '#a8a5bd', accent: '#ff4d5e', accentDark: '#c72c44' },
   // 对局中显示当前主 / 副武器；未开局时显示上次保存的主 / 副武器
   getEquipped: () => {

@@ -272,6 +272,15 @@ const DEFS = {
       N('highpass', 2500, 2500, 0.016, 0.035, { a: 0.001 }),
     ],
   },
+  // 滑块调节提示音：短促柔和的滴答（拖动百分比滑块时按步进触发）
+  tick: {
+    layers: [
+      T('sine', 1040, 880, 0.03, 0.12, { a: 0.001 }),
+      T('triangle', 1560, 1320, 0.02, 0.05, { a: 0.001 }),
+      N('highpass', 3200, 3200, 0.012, 0.025, { a: 0.001 }),
+    ],
+    trim: 1.15,
+  },
   uiOpen: {
     layers: [
       T('sine', 520, 780, 0.085, 0.09, { a: 0.006 }),
@@ -621,6 +630,7 @@ const THROTTLE = {
   land: 70,
   step: 75,
   uiClick: 28,
+  tick: 45,
   uiOpen: 60,
   uiBack: 60,
   chat: 100,
@@ -638,6 +648,7 @@ const MAX_FLAME_VOICES = 8;
 // 提示音效（界面 / 通知类）：走「提示音效」通道；未列出的都算游戏音效，走「游戏音效」通道
 const UI_SOUNDS = {
   uiClick: true,
+  tick: true,
   uiOpen: true,
   uiBack: true,
   chat: true,
@@ -737,7 +748,9 @@ export function createAudio() {
     // 喷火器的开火声由持续循环声承担（syncPlayers 驱动），不播单发开火音
     if (name === 'shoot' && opts.weapon === 'flamer') return false;
     // 提示音效走「提示音效」通道，其余走「游戏音效」通道；通道音量为 0 视为静音
-    const channel = UI_SOUNDS[name] ? state.uiVolume : state.gameVolume;
+    // opts.channel 可显式指定路由（百分比滑块试听时用：调节哪一路音量就把刻度音送到哪一路）
+    const which = opts.channel === 'game' || opts.channel === 'ui' ? opts.channel : UI_SOUNDS[name] ? 'ui' : 'game';
+    const channel = which === 'ui' ? state.uiVolume : state.gameVolume;
     if (channel <= 0.002) return false;
     const statKey = name === 'shoot' ? `shoot:${opts.weapon || 'rifle'}` : name;
     // 普通命中与爆头共用命中确认的节流（一次多弹丸射击只响一下）
@@ -993,6 +1006,17 @@ export function createAudio() {
     applyMaster();
   }
 
+  // 百分比滑块调节时的刻度试听音：
+  // which = 'game' | 'ui' 时把刻度音送到对应通道（调节哪一路就听哪一路的音量）；
+  // which = 'master' 时送到当前未静音的通道，由总音量控制最终响度。
+  function previewSlider(which = 'ui') {
+    if (which === 'game') return play('tick', { channel: 'game', local: true });
+    if (which === 'ui') return play('tick', { channel: 'ui', local: true });
+    if (state.uiVolume > 0.002) return play('tick', { channel: 'ui', local: true });
+    if (state.gameVolume > 0.002) return play('tick', { channel: 'game', local: true });
+    return false;
+  }
+
   function setListener(x, y) {
     if (Number.isFinite(x) && Number.isFinite(y)) state.listener = { x, y };
   }
@@ -1042,6 +1066,7 @@ export function createAudio() {
     setVolume,
     setGameVolume,
     setUiVolume,
+    previewSlider,
     setListener,
     getStats,
   };

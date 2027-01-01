@@ -222,49 +222,6 @@ export function legTargets(p) {
   return { footA, footB };
 }
 
-// 换弹时辅助手（前手）的移动轨迹（按换弹进度 k 插值）：
-// 护木 → 弹匣口（卸下旧弹匣）→ 腰间弹匣包（取新弹匣）→ 弹匣口（推入）→ 机匣顶部（上膛）→ 回护木
-const RELOAD_HAND_KEYS = [
-  [0.0, 'fg'], [0.12, 'mw'], [0.16, 'mw'], [0.3, 'pouch'], [0.46, 'pouch'],
-  [0.66, 'mw'], [0.74, 'mw'], [0.86, 'rack'], [0.9, 'rack'], [1.0, 'fg'],
-];
-
-function reloadHandTarget(k, pts) {
-  const pos = (id) => {
-    if (id === 'fg') return pts.foregrip;
-    if (id === 'mw') {
-      return {
-        x: pts.grip.x + pts.gu.x * 4.5 + pts.gd.x * 6.8,
-        y: pts.grip.y + pts.gu.y * 4.5 + pts.gd.y * 6.8,
-      };
-    }
-    if (id === 'rack') {
-      return {
-        x: pts.grip.x + pts.gu.x * 9 - pts.gd.x * 5.2,
-        y: pts.grip.y + pts.gu.y * 9 - pts.gd.y * 5.2,
-      };
-    }
-    // 腰间弹匣包（身体前侧、腰带位置）
-    return { x: pts.hip.x + 10, y: pts.hip.y - 11 };
-  };
-  const ease = (t) => {
-    const c = clamp(t, 0, 1);
-    return c * c * (3 - 2 * c);
-  };
-  for (let i = 0; i < RELOAD_HAND_KEYS.length - 1; i++) {
-    const [t0, a] = RELOAD_HAND_KEYS[i];
-    const [t1, b] = RELOAD_HAND_KEYS[i + 1];
-    if (k <= t1 || i === RELOAD_HAND_KEYS.length - 2) {
-      if (a === b) return pos(a);
-      const u = ease((k - t0) / Math.max(1e-5, t1 - t0));
-      const pa = pos(a);
-      const pb = pos(b);
-      return { x: pa.x + (pb.x - pa.x) * u, y: pa.y + (pb.y - pa.y) * u };
-    }
-  }
-  return pts.foregrip;
-}
-
 // 换弹进度环（世界坐标，套在角色躯干周围）：底环 + 按进度的武器主题色弧
 function drawReloadRing(ctx, x, y, k, color, r, lw = 1) {
   const p = clamp(k, 0, 1);
@@ -388,16 +345,11 @@ export function drawNinja(ctx, p, time) {
   // 枪口方向（换弹时随枪身下压旋转）与枪身下方垂线，供手部目标跟随
   const ga = Math.atan2(ay, ax) + (rk != null ? reloadGunRot(rk) : 0);
   const gu = { x: Math.cos(ga), y: Math.sin(ga) };
-  const gd = { x: -gu.y, y: gu.x };
-  const foregrip = { x: grip.x + gu.x * 7.5, y: grip.y + gu.y * 7.5 };
-  // 持枪分工（角色面向 +x，靠近观众的前侧肢体是右手）：右手握握把、扣扳机；左手托护木，换弹时由左手操作弹匣
+  // 持枪分工（角色面向 +x，靠近观众的前侧肢体是右手）：右手握握把、扣扳机；
+  // 左手托护木 / 换弹，但远侧背光手臂按原版不绘制（只画近侧右手），避免手臂与枪身 / 身体穿模
   const handGrip = { x: grip.x - gu.x * 1.5, y: grip.y - gu.y * 1.5 };
-  const handSupport = rk != null
-    ? reloadHandTarget(rk, { grip, gu, gd, foregrip, hip, shoulder })
-    : foregrip;
   const armLen = 15.5;
   const armFront = solve2({ x: shoulder.x, y: shoulder.y + 1.5 }, handGrip, armLen, armLen, 0.35, 1);
-  const armBack = solve2({ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, handSupport, armLen, armLen, 0.1, 1);
 
   // ---- 4. 按前后层次绘制 ----
   // 后腿 + 后脚
@@ -465,10 +417,7 @@ export function drawNinja(ctx, p, time) {
   });
   ctx.restore();
 
-  // 后臂（左手：托护木 / 换弹），画在枪之后、用背光色区分远近，这样握持与换弹动作不会被枪身完全挡住
-  stroke(ctx, [{ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, armBack.j, armBack.e], 5.2, pal.back);
-
-  // 前臂（右手握握把、压在枪身上，形成双手握持感）
+  // 前臂（右手握握把、压在枪身上，形成握持感；远侧左手不绘制）
   stroke(ctx, [{ x: shoulder.x, y: shoulder.y + 1.5 }, armFront.j, armFront.e], 5.6, pal.front);
 
   ctx.restore();

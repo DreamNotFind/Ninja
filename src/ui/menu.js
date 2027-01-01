@@ -10,11 +10,12 @@ import { createGunArt, weaponKind, weaponStatRows, cardMeta } from './weaponcard
  * @param {object} o.settings  可被原地修改的设置对象
  * @param {object} o.defaults  默认设置
  * @param {(s:object, reset?:boolean)=>void} o.onSettingsChange 设置改动后回调（应用+保存）
+ * @param {(which:'master'|'game'|'ui')=>void} [o.onSliderPreview] 调节音量滑块时的试听音（传入对应通道）
  * @param {object} o.palette   角色配色（武器库贴图用）
  * @param {()=>number} o.getEquipped 当前装备的武器下标（武器库标「已装备」）
  * @param {()=>void} [o.onHome] 点击「返回主页」
  */
-export function createMenu({ input, settings, defaults, onSettingsChange, palette, getEquipped, onHome }) {
+export function createMenu({ input, settings, defaults, onSettingsChange, onSliderPreview, palette, getEquipped, onHome }) {
   const root = document.getElementById('menu');
   const tabs = [...root.querySelectorAll('.menu-tab')];
   const pages = [...root.querySelectorAll('.menu-page')];
@@ -113,20 +114,27 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     settings.vignette = el.vignette.checked;
     onSettingsChange(settings);
   });
+  // 音量滑块：拖动时先应用新音量，再按所在通道播放刻度试听音（总音量走当前未静音的通道）
+  const previewSlider = (which) => {
+    if (onSliderPreview) onSliderPreview(which);
+  };
   el.volume.addEventListener('input', () => {
     settings.volume = Number(el.volume.value) / 100;
     el.volumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
     onSettingsChange(settings);
+    previewSlider('master');
   });
   el.sound.addEventListener('input', () => {
     settings.gameVolume = Number(el.sound.value) / 100;
     el.soundVal.textContent = `${Math.round(settings.gameVolume * 100)}%`;
     onSettingsChange(settings);
+    previewSlider('game');
   });
   el.uiSound.addEventListener('input', () => {
     settings.uiVolume = Number(el.uiSound.value) / 100;
     el.uiSoundVal.textContent = `${Math.round(settings.uiVolume * 100)}%`;
     onSettingsChange(settings);
+    previewSlider('ui');
   });
   el.resetSettings.addEventListener('click', () => {
     Object.assign(settings, defaults);
