@@ -26,8 +26,10 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     followVal: document.getElementById('set-follow-val'),
     autoReload: document.getElementById('set-autoreload'),
     vignette: document.getElementById('set-vignette'),
-    sound: document.getElementById('set-sound'),
-    uiSound: document.getElementById('set-ui-sound'),
+    sound: document.getElementById('set-game-volume'),
+    soundVal: document.getElementById('set-game-volume-val'),
+    uiSound: document.getElementById('set-ui-volume'),
+    uiSoundVal: document.getElementById('set-ui-volume-val'),
     volume: document.getElementById('set-volume'),
     volumeVal: document.getElementById('set-volume-val'),
     botGroup: document.getElementById('set-bot'),
@@ -61,11 +63,16 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     el.followVal.textContent = `${Math.round(settings.followRate)}`;
     el.autoReload.checked = !!settings.autoReload;
     el.vignette.checked = !!settings.vignette;
-    el.sound.checked = !!settings.sound;
-    if (el.uiSound) el.uiSound.checked = settings.uiSound !== false;
+    // 三路音量滑块：总音量 / 游戏音效 / 提示音效（均为百分比）
     const volumePct = Math.round((settings.volume ?? 0.7) * 100);
     el.volume.value = String(volumePct);
     el.volumeVal.textContent = `${volumePct}%`;
+    const gamePct = Math.round((settings.gameVolume ?? 1) * 100);
+    el.sound.value = String(gamePct);
+    el.soundVal.textContent = `${gamePct}%`;
+    const uiPct = Math.round((settings.uiVolume ?? 1) * 100);
+    el.uiSound.value = String(uiPct);
+    el.uiSoundVal.textContent = `${uiPct}%`;
     // 人机实力档位
     const sk = getBotSkill(settings.botSkill);
     if (el.botDesc) el.botDesc.textContent = sk.desc;
@@ -106,19 +113,19 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     settings.vignette = el.vignette.checked;
     onSettingsChange(settings);
   });
-  el.sound.addEventListener('change', () => {
-    settings.sound = el.sound.checked;
-    onSettingsChange(settings);
-  });
-  if (el.uiSound) {
-    el.uiSound.addEventListener('change', () => {
-      settings.uiSound = el.uiSound.checked;
-      onSettingsChange(settings);
-    });
-  }
   el.volume.addEventListener('input', () => {
     settings.volume = Number(el.volume.value) / 100;
     el.volumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
+    onSettingsChange(settings);
+  });
+  el.sound.addEventListener('input', () => {
+    settings.gameVolume = Number(el.sound.value) / 100;
+    el.soundVal.textContent = `${Math.round(settings.gameVolume * 100)}%`;
+    onSettingsChange(settings);
+  });
+  el.uiSound.addEventListener('input', () => {
+    settings.uiVolume = Number(el.uiSound.value) / 100;
+    el.uiSoundVal.textContent = `${Math.round(settings.uiVolume * 100)}%`;
     onSettingsChange(settings);
   });
   el.resetSettings.addEventListener('click', () => {
@@ -126,6 +133,8 @@ export function createMenu({ input, settings, defaults, onSettingsChange, palett
     renderSettings();
     onSettingsChange(settings, true);
   });
+  // 创建时就把当前设置同步到控件，保证打开菜单前 DOM 里的滑块 / 开关也是最新值
+  renderSettings();
 
   // ---------- 武器库 ----------
   // 与阵亡选枪面板同一套卡片总览全部武器（主 / 副两组），详细信息只在鼠标悬停（或键盘聚焦）时以浮层显示

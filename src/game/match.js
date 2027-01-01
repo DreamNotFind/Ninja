@@ -142,6 +142,7 @@ export function addNetPlayer(match, o = {}) {
     trigger: false,
     triggerPressed: false,
     muzzleFlash: 0,
+    flameT: 0, // 喷火器持续喷射计时（开火刷新，松开后自然衰减）
     recoil: 0,
     hitFlash: 0,
     hpRegenDelay: 0,
@@ -192,6 +193,7 @@ function spawnEntity(match, o) {
     trigger: false,
     triggerPressed: false,
     muzzleFlash: 0,
+    flameT: 0, // 喷火器持续喷射计时（开火刷新，松开后自然衰减）
     recoil: 0,
     hitFlash: 0,
     hpRegenDelay: 0,
@@ -303,6 +305,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
   for (const p of match.players) {
     if (!p.isBot && controls && controls.get(p.id) && controls.get(p.id).frozen) continue; // 输入未到达的 tick 整体冻结
     p.muzzleFlash = Math.max(0, p.muzzleFlash - dt);
+    p.flameT = Math.max(0, (p.flameT || 0) - dt);
     p.recoil = Math.max(0, p.recoil - dt * 11);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
 
@@ -448,6 +451,7 @@ function tryFire(match, p) {
   // 枪身后坐 + 轻微后推（趴姿更稳）
   p.recoil = p.lab && p.lab.steady ? 0 : Math.min(1, p.recoil + 0.55);
   p.muzzleFlash = 0.055;
+  if (w.kind === 'flame') p.flameT = 0.16;
   if (!(p.lab && p.lab.steady)) p.vx -= Math.cos(p.aim) * w.knock * 0.3 * (1 - p.proneT * 0.4);
   match.events.push({ type: 'shoot', id: p.id, weapon: w.id });
 
@@ -884,6 +888,7 @@ function respawnPlayer(match, p) {
   p.trigger = false;
   p.triggerPressed = false;
   p.muzzleFlash = 0;
+  p.flameT = 0;
   p.recoil = 0;
   p.hitFlash = 0;
   if (p.ai) {

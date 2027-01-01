@@ -1,8 +1,9 @@
 // 程序化音效：全部由 Web Audio API 实时合成（振荡器 + 噪声 + 滤波器 + 包络），不加载任何音频素材。
-// 对局事件由 main.js 翻译成 play()；喷气循环、脚步与跳跃 / 落地 / 翻滚等连续动作由 syncPlayers() 每帧检测。
-// 音效分两类：游戏音效（对局内）与提示音效（界面 / 通知），由 setEnabled / setUiEnabled 分别开关。
+// 对局事件由 main.js 翻译成 play()；喷气 / 喷火器的循环声、脚步与跳跃 / 落地 / 翻滚等连续动作由 syncPlayers() 每帧驱动。
+// 音量分为三路：总音量（master）、游戏音效（对局内）与提示音效（界面 / 通知），三路各自 0..1 可调。
 // 浏览器自动播放策略：AudioContext 只在第一次用户交互（pointerdown / keydown / touchstart）后创建并恢复。
 import { clamp } from './core/math.js';
+import { WEAPONS } from './game/weapons.js';
 
 const NOISE_SECONDS = 3;
 const OUTPUT_GAIN = 1.6; // 总输出增益：让音效在 70% 默认音量下也足够饱满（后接限幅器防削波）
@@ -88,13 +89,8 @@ const SHOOT = {
     ],
     trim: 1.1,
   },
-  flamer: {
-    layers: [
-      N('bandpass', 1050, 480, 0.13, 0.15, { q: 0.6, a: 0.025 }),
-      N('lowpass', 520, 260, 0.13, 0.13, { a: 0.03 }),
-    ],
-    trim: 2.2,
-  },
+  // 喷火器的开火声不是单发采样，而是由 syncPlayers 驱动的持续循环声（buildFlameVoice），
+  // 所以这里不再为 flamer 定义一次性开火音色。
   pistol: {
     layers: [
       T('triangle', 560, 170, 0.055, 0.34, { ft: 'lowpass', ff: [2800, 900], q: 0.7 }),
@@ -511,6 +507,107 @@ export function buildJetVoice(ctx, dest, seed = 0) {
   }
 }
 
+/**
+ * 构建一路喷火器持续喷射声（低沉火风 + 中频喷薄 + 火星嘶声 + 轻微抖动），开火期间一直响、松手后快速淡出。
+ * 与单发「噗噗」不同：没有逐发包络，所以听起来连续；导出便于用 OfflineAudioContext 离线验证。
+ * @param {BaseAudioContext} ctx
+ * @param {AudioNode} dest 输出目标（引擎里是总线）
+ * @param {number} [seed] 实例种子：让不同玩家的火焰声略有差别
+ */
+export function buildFlameVoice(ctx, dest, seed = 0) {
+  try {
+    const s = Math.abs(seed | 0) || 0;
+
+    // 1) 火风主体：宽带噪声压低通，形成低沉浑厚的呼呼声
+    const noise = ctx.createBufferSource();
+    noise.buffer = getNoiseBuffer(ctx);
+    noise.loop = true;
+    noise.playbackRate.value = 0.92 + (s % 4) * 0.04;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 420 + (s % 3) * 45;
+    lp.Q.value = 0.6;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.44;
+    noise.connect(lp);
+    lp.connect(ng);
+
+    // 2) 中频喷薄：带通噪声，被慢速 LFO 抖动带出「火舌忽强忽弱」的感觉
+    const body = ctx.createBufferSource();
+    body.buffer = getNoiseBuffer(ctx);
+    body.loop = true;
+    body.playbackRate.value = 0.8 + (s % 5) * 0.05;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 720 + (s % 4) * 55;
+    bp.Q.value = 0.75;
+    const bg = ctx.createGain();
+    bg.gain.value = 0.34;
+    body.connect(bp);
+    bp.connect(bg);
+
+    // 3) 高频火星嘶声：很轻的一层，让火焰有「烧灼」的锐度
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = getNoiseBuffer(ctx);
+    hiss.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 3200;
+    hp.Q.value = 0.7;
+    const hg = ctx.createGain();
+    hg.gain.value = 0.028;
+    hiss.connect(hp);
+    hp.connect(hg);
+
+    // 4) 火舌抖动：低频 LFO 轻推带通频率与增益，避免死板的稳态白噪
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 6.4 + (s % 3) * 0.7;
+    const lfoF = ctx.createGain();
+    lfoF.gain.value = 90;
+    lfo.connect(lfoF);
+    lfoF.connect(bp.frequency);
+    const lfoA = ctx.createGain();
+    lfoA.gain.value = 0.05;
+    lfo.connect(lfoA);
+    lfoA.connect(bg.gain);
+
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    ng.connect(out);
+    bg.connect(out);
+    hg.connect(out);
+    out.connect(dest);
+
+    const t0 = ctx.currentTime;
+    const offset = ((s % 5) * 0.19) % 1;
+    noise.start(t0, offset * (NOISE_SECONDS - 0.15));
+    body.start(t0, ((offset + 0.41) % 1) * (NOISE_SECONDS - 0.15));
+    hiss.start(t0, ((offset + 0.73) % 1) * (NOISE_SECONDS - 0.15));
+    lfo.start(t0);
+
+    return {
+      nodes: { noise, lp, ng, body, bp, bg, hiss, hp, hg, lfo, lfoF, lfoA, out },
+      setGain(v, when, tau = 0.03) {
+        out.gain.setTargetAtTime(Math.max(0, v), when ?? ctx.currentTime, tau);
+      },
+      fadeOut(when) {
+        out.gain.setTargetAtTime(0, when ?? ctx.currentTime, 0.05);
+      },
+      dispose() {
+        for (const n of [noise, body, hiss, lfo]) {
+          try { n.stop(); } catch { /* 已停止 */ }
+        }
+        for (const n of [noise, lp, ng, body, bp, bg, hiss, hp, hg, lfo, lfoF, lfoA, out]) {
+          try { n.disconnect(); } catch { /* 已断开 */ }
+        }
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 const THROTTLE = {
   hit: 35,
   headshot: 40,
@@ -534,9 +631,11 @@ const THROTTLE = {
   reloadEnd: 60,
 };
 
-const SHOOT_THROTTLE = { flamer: 42 };
+// 喷火器循环声基础音量与同时最多存在的实例数
+export const FLAME_LEVEL = 0.26;
+const MAX_FLAME_VOICES = 8;
 
-// 提示音效（界面 / 通知类）与游戏音效（对局内）分开控制；未列出的都算游戏音效
+// 提示音效（界面 / 通知类）：走「提示音效」通道；未列出的都算游戏音效，走「游戏音效」通道
 const UI_SOUNDS = {
   uiClick: true,
   uiOpen: true,
@@ -555,7 +654,7 @@ const MAX_JET_VOICES = 12;
 /**
  * 创建游戏音频引擎。必须至少在第一次用户手势之后才能发声（浏览器自动播放限制），
  * 引擎会自动监听首次 pointerdown / keydown / touchstart 并解锁。
- * 音效分两类独立开关：游戏音效（对局内射击 / 命中 / 喷气 / 脚步等）与提示音效（按钮 / 菜单 / 聊天 / 开局）。
+ * 音量分三路：总音量（master）乘以各自通道的音量——游戏音效（对局内）与提示音效（按钮 / 菜单 / 聊天 / 开局）。
  */
 export function createAudio() {
   const state = {
@@ -564,16 +663,18 @@ export function createAudio() {
     bus: null,
     master: null,
     unlocked: false,
-    enabled: true, // 游戏音效
-    uiEnabled: true, // 提示音效
-    volume: 0.7,
+    gameVolume: 1, // 游戏音效通道音量（0..1）
+    uiVolume: 1, // 提示音效通道音量（0..1）
+    volume: 0.7, // 总音量（0..1）
     listener: null,
     prev: new Map(),
     jets: new Map(),
+    flames: new Map(),
     last: new Map(),
   };
   const stats = { plays: 0, dropped: 0, byName: {} };
-  const active = () => state.enabled || state.uiEnabled;
+  // 只要有任意一路通道不是静音，就保持上下文运行；总音量为 0 时也挂起
+  const active = () => state.volume > 0.001 && (state.gameVolume > 0.002 || state.uiVolume > 0.002);
 
   function wake() {
     const ctx = state.ctx;
@@ -632,12 +733,16 @@ export function createAudio() {
 
   function play(name, opts = {}) {
     if (!state.unlocked || !state.ctx || !state.synth) return false;
-    // 提示音效（界面 / 通知）与游戏音效各自受自己的开关控制
-    if (UI_SOUNDS[name] ? !state.uiEnabled : !state.enabled) return false;
+    if (!active()) return false; // 总音量为 0 或两路通道都静音时不播放（也不唤醒上下文）
+    // 喷火器的开火声由持续循环声承担（syncPlayers 驱动），不播单发开火音
+    if (name === 'shoot' && opts.weapon === 'flamer') return false;
+    // 提示音效走「提示音效」通道，其余走「游戏音效」通道；通道音量为 0 视为静音
+    const channel = UI_SOUNDS[name] ? state.uiVolume : state.gameVolume;
+    if (channel <= 0.002) return false;
     const statKey = name === 'shoot' ? `shoot:${opts.weapon || 'rifle'}` : name;
     // 普通命中与爆头共用命中确认的节流（一次多弹丸射击只响一下）
     const throttleKey = name === 'shoot' ? statKey : name === 'headshot' ? 'hit' : name;
-    const limit = name === 'shoot' ? SHOOT_THROTTLE[opts.weapon] || 0 : THROTTLE[throttleKey] || 0;
+    const limit = THROTTLE[throttleKey] || 0;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (limit > 0) {
       const last = state.last.get(throttleKey) || 0;
@@ -654,7 +759,7 @@ export function createAudio() {
     }
     wake();
     try {
-      const ok = state.synth.play(name, { ...opts, pan, trim: level }, state.ctx.currentTime + 0.001, state.bus);
+      const ok = state.synth.play(name, { ...opts, pan, trim: level * channel }, state.ctx.currentTime + 0.001, state.bus);
       if (ok) {
         stats.plays++;
         stats.byName[statKey] = (stats.byName[statKey] || 0) + 1;
@@ -689,10 +794,34 @@ export function createAudio() {
     setTimeout(() => disposeJetVoice(v), delayMs);
   }
 
+  // ---------- 喷火器持续喷射声 ----------
+  function createFlameVoice(p) {
+    const ctx = state.ctx;
+    if (!ctx || state.flames.size >= MAX_FLAME_VOICES) return null;
+    const voice = buildFlameVoice(ctx, state.bus, p.id || 0);
+    if (!voice) return null;
+    state.flames.set(p.id, voice);
+    return voice;
+  }
+
+  function disposeFlameVoice(v) {
+    if (v && typeof v.dispose === 'function') v.dispose();
+  }
+
+  function fadeOutFlameVoice(v, delayMs) {
+    const ctx = state.ctx;
+    if (!ctx) {
+      disposeFlameVoice(v);
+      return;
+    }
+    try { v.fadeOut(ctx.currentTime); } catch { /* 忽略 */ }
+    setTimeout(() => disposeFlameVoice(v), delayMs);
+  }
+
   // ---------- 连续动作声：每渲染帧由 main.js 调用 ----------
   /**
-   * 同步玩家列表：更新听者位置、喷气尾焰循环、脚步、跳跃 / 落地 / 翻滚边沿。
-   * 传空数组（暂停、主页、编辑器）会淡出所有喷气声。
+   * 同步玩家列表：更新听者位置、喷气尾焰与喷火器循环声、脚步、跳跃 / 落地 / 翻滚边沿。
+   * 传空数组（暂停、主页、编辑器）会淡出所有循环声。
    */
   function syncPlayers(players, localId = null) {
     const list = Array.isArray(players) ? players : [];
@@ -710,7 +839,7 @@ export function createAudio() {
         rollT: p.rollT || 0,
         stepIdx,
       });
-      if (prev && state.unlocked && state.enabled && p.alive) {
+      if (prev && state.unlocked && state.gameVolume > 0.002 && p.alive) {
         const isLocal = p.id === localId;
         const heard = isLocal || !state.listener || Math.hypot(p.x - state.listener.x, p.y - state.listener.y) < 1900;
         if (heard) {
@@ -753,6 +882,12 @@ export function createAudio() {
           fadeOutJetVoice(v, 200);
         }
       }
+      for (const [id, v] of [...state.flames]) {
+        if (!ids.has(id)) {
+          state.flames.delete(id);
+          fadeOutFlameVoice(v, 200);
+        }
+      }
     }
 
     if (!state.ctx) return;
@@ -761,19 +896,23 @@ export function createAudio() {
       for (const v of state.jets.values()) {
         try { v.fadeOut(now); } catch { /* 忽略 */ }
       }
+      for (const v of state.flames.values()) {
+        try { v.fadeOut(now); } catch { /* 忽略 */ }
+      }
       return;
     }
+    const gameOn = state.gameVolume > 0.002 && state.unlocked;
     for (const p of list) {
       const isLocal = p.id === localId;
       const jetting = p.alive && p.jetting && (p.jetPower || 0) > 0.06;
       let target = 0;
-      if (jetting && state.enabled && state.unlocked) {
+      if (jetting && gameOn) {
         let att = 1;
         if (!isLocal && state.listener) {
           const d = Math.hypot(p.x - state.listener.x, p.y - state.listener.y);
           att = 1 / (1 + Math.pow(d / 760, 1.8));
         }
-        target = JET_LEVEL * clamp(p.jetPower || 0, 0, 1) * att;
+        target = JET_LEVEL * state.gameVolume * clamp(p.jetPower || 0, 0, 1) * att;
       }
       if (target > 0.004) {
         const voice = state.jets.get(p.id) || createJetVoice(p);
@@ -784,6 +923,27 @@ export function createAudio() {
       } else {
         const voice = state.jets.get(p.id);
         if (voice) voice.setGain(0, now, 0.05);
+      }
+
+      // 喷火器：开火期间 muzzleFlash 一直被刷新（间隔 0.05s / 闪光 0.055s），据此驱动持续喷射声；
+      // 松手、打空或换弹后闪光衰减，循环声随之淡出，不会再出现一下一下的脉冲感
+      const holdingFlame = p.alive && (WEAPONS[p.weapon] ? WEAPONS[p.weapon].id : '') === 'flamer';
+      const flaming = holdingFlame && ((p.flameT || 0) > 0 || (p.muzzleFlash || 0) > 0.02);
+      let ftarget = 0;
+      if (flaming && gameOn) {
+        let att = 1;
+        if (!isLocal && state.listener) {
+          const d = Math.hypot(p.x - state.listener.x, p.y - state.listener.y);
+          att = 1 / (1 + Math.pow(d / 760, 1.8));
+        }
+        ftarget = FLAME_LEVEL * state.gameVolume * att;
+      }
+      if (ftarget > 0.004) {
+        const voice = state.flames.get(p.id) || createFlameVoice(p);
+        if (voice) voice.setGain(ftarget, now, 0.025);
+      } else {
+        const voice = state.flames.get(p.id);
+        if (voice) voice.setGain(0, now, 0.06);
       }
     }
   }
@@ -796,39 +956,41 @@ export function createAudio() {
       for (const v of state.jets.values()) {
         try { v.fadeOut(now); } catch { /* 忽略 */ }
       }
+      for (const v of state.flames.values()) {
+        try { v.fadeOut(now); } catch { /* 忽略 */ }
+      }
     }
   }
 
-  // 两个开关共用：只要还有一类音效开着就保持音频上下文运行；两类都关掉时挂起省电
-  function applyChannels() {
+  // 三路音量共用：总音量决定 master 增益；游戏 / 提示通道都为 0（或总音量为 0）时挂起上下文省电
+  function applyMaster() {
     const ctx = state.ctx;
-    if (!ctx) return;
+    if (!ctx || !state.master) return;
     const on = active();
-    if (state.master) {
-      state.master.gain.setTargetAtTime(on ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
-    }
+    state.master.gain.setTargetAtTime(on ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
     if (!on) ctx.suspend().catch(() => {});
     else ctx.resume().catch(() => {});
-  }
-
-  function setEnabled(v) {
-    state.enabled = !!v;
-    applyChannels();
-  }
-
-  function setUiEnabled(v) {
-    state.uiEnabled = !!v;
-    applyChannels();
   }
 
   function setVolume(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return;
     state.volume = clamp(n, 0, 1);
-    const ctx = state.ctx;
-    if (ctx && state.master) {
-      state.master.gain.setTargetAtTime(active() ? state.volume * OUTPUT_GAIN : 0, ctx.currentTime, 0.02);
-    }
+    applyMaster();
+  }
+
+  function setGameVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    state.gameVolume = clamp(n, 0, 1);
+    applyMaster();
+  }
+
+  function setUiVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    state.uiVolume = clamp(n, 0, 1);
+    applyMaster();
   }
 
   function setListener(x, y) {
@@ -839,11 +1001,12 @@ export function createAudio() {
     return {
       unlocked: state.unlocked,
       ctxState: state.ctx ? state.ctx.state : 'none',
-      enabled: state.enabled,
-      uiEnabled: state.uiEnabled,
       volume: state.volume,
+      gameVolume: state.gameVolume,
+      uiVolume: state.uiVolume,
       listener: state.listener ? { ...state.listener } : null,
       jets: state.jets.size,
+      flames: state.flames.size,
       plays: stats.plays,
       dropped: stats.dropped,
       byName: { ...stats.byName },
@@ -876,9 +1039,9 @@ export function createAudio() {
     play,
     syncPlayers,
     reset,
-    setEnabled,
-    setUiEnabled,
     setVolume,
+    setGameVolume,
+    setUiVolume,
     setListener,
     getStats,
   };

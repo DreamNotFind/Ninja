@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.7.1</title>
+  <title>Ninja Arena · v1.7.2</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
@@ -117,7 +117,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.7.1 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.7.2 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
       <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
         <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
         <fieldset id="cs-fields">
@@ -468,7 +468,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.7.1 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.7.2 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
@@ -631,27 +631,29 @@
           <div class="setting-group-title">声音</div>
           <label class="setting">
             <div class="setting-info">
-              <b>游戏音效</b>
-              <small>射击、命中、击杀、喷气、换弹、脚步等对局内音效</small>
+              <b>总音量</b>
+              <small>同时决定游戏音效与提示音效的最终音量；调到 0% 即全部静音</small>
             </div>
-            <span class="switch"><input type="checkbox" id="set-sound" /><i></i></span>
+            <input type="range" id="set-volume" min="0" max="100" step="5" />
+            <output id="set-volume-val">70%</output>
+          </label>
+
+          <label class="setting">
+            <div class="setting-info">
+              <b>游戏音效</b>
+              <small>射击、命中、击杀、喷气、喷火、换弹、脚步等对局内音效的音量</small>
+            </div>
+            <input type="range" id="set-game-volume" min="0" max="100" step="5" />
+            <output id="set-game-volume-val">100%</output>
           </label>
 
           <label class="setting">
             <div class="setting-info">
               <b>提示音效</b>
-              <small>按钮点击、菜单开合、聊天与开局提示音</small>
+              <small>按钮点击、菜单开合、聊天与开局提示音的音量</small>
             </div>
-            <span class="switch"><input type="checkbox" id="set-ui-sound" /><i></i></span>
-          </label>
-
-          <label class="setting">
-            <div class="setting-info">
-              <b>音效音量</b>
-              <small>游戏音效与提示音效的总音量</small>
-            </div>
-            <input type="range" id="set-volume" min="0" max="100" step="5" />
-            <output id="set-volume-val">70%</output>
+            <input type="range" id="set-ui-volume" min="0" max="100" step="5" />
+            <output id="set-ui-volume-val">100%</output>
           </label>
         </div>
 

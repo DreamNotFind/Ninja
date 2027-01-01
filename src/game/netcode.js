@@ -69,7 +69,7 @@ export function packPlayer(p) {
     og: p.onGround ? 1 : 0, cy: r2(p.coyote), jb: r2(p.jumpBuffer), jh: p.jumpHeld ? 1 : 0,
     rt: r2(p.rollT), ru: p.rollUsed ? 1 : 0, rx: r2(p.rollDirX), ry: r2(p.rollDirY),
     st: r2(p.slowT), sa: r2(p.slowAmt),
-    mf: r2(p.muzzleFlash), rc: r2(p.recoil), hf: r2(p.hitFlash), rg: p.regenning ? 1 : 0,
+    mf: r2(p.muzzleFlash), ft: r2(p.flameT || 0), rc: r2(p.recoil), hf: r2(p.hitFlash), rg: p.regenning ? 1 : 0,
     w: p.weapon, am: p.ammo, rl: r2(p.reloadT), sl: p.slot === 'secondary' ? 1 : 0,
     s0: [s0.weapon, s0.ammo], s1: [s1.weapon, s1.ammo],
     pq: p.pending ? [Number.isInteger(p.pending.primary) ? p.pending.primary : -1, Number.isInteger(p.pending.secondary) ? p.pending.secondary : -1] : undefined,
@@ -115,6 +115,7 @@ export function applyPlayerSnap(p, s) {
   p.slowT = s.st;
   p.slowAmt = s.sa;
   p.muzzleFlash = s.mf;
+  p.flameT = s.ft || 0;
   p.recoil = s.rc;
   p.hitFlash = s.hf;
   p.regenning = !!s.rg;

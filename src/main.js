@@ -126,7 +126,8 @@ function handleBanned(info) {
 
 // ---------- 设置（本地持久化） ----------
 const SETTINGS_KEY = 'ninja.settings.v1';
-const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal', sound: true, uiSound: true, volume: 0.7 };
+// volume = 总音量；gameVolume = 游戏音效通道；uiVolume = 提示音效通道（均为 0..1 的倍数）
+const DEFAULT_SETTINGS = { lookFactor: 0.5, followRate: 9, autoReload: true, vignette: true, botSkill: 'normal', volume: 0.7, gameVolume: 1, uiVolume: 1 };
 const BOT_SKILL_IDS = ['easy', 'normal', 'hard', 'master', 'grandmaster'];
 const DEFAULT_HUD_TAG = `${VERSION_LABEL} · 单人 / 联机房间`;
 
@@ -144,9 +145,12 @@ function loadSettings() {
     out.followRate = clampNum(s.followRate, 4, 20, out.followRate);
     if (typeof s.autoReload === 'boolean') out.autoReload = s.autoReload;
     if (typeof s.vignette === 'boolean') out.vignette = s.vignette;
-    if (typeof s.sound === 'boolean') out.sound = s.sound;
-    if (typeof s.uiSound === 'boolean') out.uiSound = s.uiSound;
     out.volume = clampNum(s.volume, 0, 1, out.volume);
+    // 旧版用 sound / uiSound 两个布尔开关；升级为百分比音量时，关着就迁移为 0%，开着保持 100%
+    const legacyGame = typeof s.sound === 'boolean' ? (s.sound ? 1 : 0) : out.gameVolume;
+    const legacyUi = typeof s.uiSound === 'boolean' ? (s.uiSound ? 1 : 0) : out.uiVolume;
+    out.gameVolume = clampNum(s.gameVolume, 0, 1, legacyGame);
+    out.uiVolume = clampNum(s.uiVolume, 0, 1, legacyUi);
     if (BOT_SKILL_IDS.includes(s.botSkill)) out.botSkill = s.botSkill;
   } catch {
     /* 忽略损坏的本地存储 */
@@ -175,9 +179,9 @@ function applySettings() {
     match.botSkill = settings.botSkill;
   }
   vignetteEl.style.display = settings.vignette ? '' : 'none';
-  audio.setEnabled(settings.sound !== false);
-  audio.setUiEnabled(settings.uiSound !== false);
   audio.setVolume(settings.volume ?? 0.7);
+  audio.setGameVolume(settings.gameVolume ?? 1);
+  audio.setUiVolume(settings.uiVolume ?? 1);
 }
 
 // ---------- 玩家名称（主页输入，本地持久化；用于联机昵称与单机主角名字） ----------

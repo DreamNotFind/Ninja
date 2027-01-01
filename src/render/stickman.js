@@ -390,18 +390,16 @@ export function drawNinja(ctx, p, time) {
   const gu = { x: Math.cos(ga), y: Math.sin(ga) };
   const gd = { x: -gu.y, y: gu.x };
   const foregrip = { x: grip.x + gu.x * 7.5, y: grip.y + gu.y * 7.5 };
-  const handFront = rk != null
+  // 持枪分工（角色面向 +x，靠近观众的前侧肢体是右手）：右手握握把、扣扳机；左手托护木，换弹时由左手操作弹匣
+  const handGrip = { x: grip.x - gu.x * 1.5, y: grip.y - gu.y * 1.5 };
+  const handSupport = rk != null
     ? reloadHandTarget(rk, { grip, gu, gd, foregrip, hip, shoulder })
     : foregrip;
-  const handBack = { x: grip.x - gu.x * 1.5, y: grip.y - gu.y * 1.5 };
   const armLen = 15.5;
-  const armFront = solve2({ x: shoulder.x, y: shoulder.y + 1.5 }, handFront, armLen, armLen, 0.35, 1);
-  const armBack = solve2({ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, handBack, armLen, armLen, 0.1, 1);
+  const armFront = solve2({ x: shoulder.x, y: shoulder.y + 1.5 }, handGrip, armLen, armLen, 0.35, 1);
+  const armBack = solve2({ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, handSupport, armLen, armLen, 0.1, 1);
 
   // ---- 4. 按前后层次绘制 ----
-  // 后臂
-  stroke(ctx, [{ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, armBack.j, armBack.e], 5.2, pal.back);
-
   // 后腿 + 后脚
   stroke(ctx, [{ x: hip.x - 0.8, y: hip.y }, legB.j, legB.e], 6, pal.back);
   stroke(ctx, [legB.e, { x: legB.e.x + toeX, y: legB.e.y + toeY }], 5, pal.back);
@@ -467,7 +465,10 @@ export function drawNinja(ctx, p, time) {
   });
   ctx.restore();
 
-  // 前臂（压在枪身上，形成双手握持感）
+  // 后臂（左手：托护木 / 换弹），画在枪之后、用背光色区分远近，这样握持与换弹动作不会被枪身完全挡住
+  stroke(ctx, [{ x: shoulder.x - 1.5, y: shoulder.y + 1.5 }, armBack.j, armBack.e], 5.2, pal.back);
+
+  // 前臂（右手握握把、压在枪身上，形成双手握持感）
   stroke(ctx, [{ x: shoulder.x, y: shoulder.y + 1.5 }, armFront.j, armFront.e], 5.6, pal.front);
 
   ctx.restore();
