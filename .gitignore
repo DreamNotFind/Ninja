@@ -8,3 +8,6 @@ Thumbs.db
 
 # WorkBuddy 部署标记（本机使用，不入库）
 .wbapp_*.genie
+
+# WorkBuddy 画布缓存文件（本机使用，不入库）
+*.miora

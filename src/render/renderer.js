@@ -325,26 +325,26 @@ function drawFires(ctx, match, time) {
     ctx.globalCompositeOperation = 'lighter';
 
     // 地面暖光
-    const gg = ctx.createRadialGradient(0, -5, 0, 0, -5, r * 1.25);
+    const gg = ctx.createRadialGradient(0, -8, 0, 0, -8, r * 1.3);
     gg.addColorStop(0, `rgba(255,150,60,${0.42 * a})`);
     gg.addColorStop(0.5, `rgba(255,110,40,${0.16 * a})`);
     gg.addColorStop(1, 'rgba(255,90,30,0)');
     ctx.fillStyle = gg;
     ctx.beginPath();
-    ctx.ellipse(0, -2, r * 1.25, r * 0.58, 0, 0, TAU);
+    ctx.ellipse(0, -3, r * 1.3, r * 0.66, 0, 0, TAU);
     ctx.fill();
 
     // 火舌：几簇高低错落、随时间摇摆的小火苗
     const tongues = [
-      [-0.62, 18], [-0.3, 24], [0.02, 30], [0.34, 22], [0.66, 16],
+      [-0.62, 25], [-0.3, 34], [0.02, 42], [0.34, 31], [0.66, 23],
     ];
     for (let i = 0; i < tongues.length; i++) {
       const [ox, hh] = tongues[i];
       const ph = time * (7.5 + i * 0.9) + seed + i * 1.3;
-      const sway = Math.sin(ph) * 3.4;
+      const sway = Math.sin(ph) * 4.2;
       const h = hh * (0.78 + 0.22 * Math.sin(ph * 1.7 + 0.6)) * a;
       const baseX = ox * r * 0.72;
-      const w = (5.2 + (i === 2 ? 1.6 : 0)) * (0.6 + 0.4 * a);
+      const w = (6.4 + (i === 2 ? 2.0 : 0)) * (0.6 + 0.4 * a);
       const tipX = baseX + sway;
       const tipY = -h;
       // 外焰（橙红）
@@ -374,7 +374,7 @@ function drawFires(ctx, match, time) {
     for (let i = 0; i < 4; i++) {
       const t = (time * (0.8 + i * 0.17) + seed * 0.37 + i * 0.29) % 1;
       const fx = Math.sin(seed + i * 2.1) * 0.5 * r * 1.2 + Math.sin(t * 6.2 + i) * 3;
-      const fy = -8 - t * 26;
+      const fy = -10 - t * 38;
       const rr = 1.7 * (1 - t) * a + 0.4;
       ctx.fillStyle = `rgba(255,${i % 2 ? 190 : 150},${i % 2 ? 90 : 50},${(1 - t) * 0.85 * a})`;
       ctx.beginPath();

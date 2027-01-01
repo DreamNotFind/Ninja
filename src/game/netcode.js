@@ -206,7 +206,6 @@ export function applyFires(match, list) {
       r: f.r || 26,
       life: f.l,
       maxLife: f.m || f.l || 2,
-      tick: 0,
       owner: f.o || 0,
       team: f.t || null,
       // 已有火团时保留本地平滑衰减后的寿命，避免 30Hz 快照间轻微跳动

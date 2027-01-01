@@ -33,6 +33,7 @@ export const FIRE_LIFE = 2.0;
 export const FIRE_TICK = 0.5;
 export const FIRE_DAMAGE = 2;
 export const FIRE_RADIUS = 26;
+export const FIRE_HEIGHT = 42; // 火焰灼烧区高度（从地面往上）：与渲染的火焰高度一致，脚底高于它才算跃出火焰
 const FIRE_MERGE_DX = 24; // 附近已有火团时刷新持续时间而不是叠加新火团
 const FIRE_MERGE_DY = 16;
 const MAX_FIRES = 48; // 单局最多同时存在的火团数
@@ -53,7 +54,7 @@ function baseMatch(world, opts = {}) {
     time: 0,
     players: [],
     bullets: [],
-    fires: [], // 地面火团（喷火器灼烧地面留下）：{ id, x, y, r, life, maxLife, tick, owner, team }
+    fires: [], // 地面火团（喷火器灼烧地面留下）：{ id, x, y, r, life, maxLife, hits, owner, team }
     particles: [],
     nextId: 1,
     bulletSeq: 0, // 子弹唯一编号（联机快照里带 id，客户端据此在两次快照之间连续外推）
@@ -590,7 +591,7 @@ function spawnGroundFire(match, x, y, owner) {
     r: FIRE_RADIUS,
     life: FIRE_LIFE,
     maxLife: FIRE_LIFE,
-    tick: FIRE_TICK,
+    hits: new Map(), // 玩家 id → 该玩家下一次可被本火团结算灼烧的时间（进入瞬间先烧一次，之后每 0.5 秒一次）
     owner: owner.id,
     team: match.mode === 'teams' ? owner.team : null,
   };
@@ -599,29 +600,36 @@ function spawnGroundFire(match, x, y, owner) {
   return fire;
 }
 
-// 推进所有火团：每 0.5 秒对站在火焰范围内的敌方玩家造成 2 点灼烧伤害；生命耗尽后熄灭
+// 推进所有火团：角色的碰撞盒与火焰柱（水平 r + 半身宽、竖直从地面往上 FIRE_HEIGHT）有重叠即算接触，
+// 接触瞬间立刻造成一次 2 点灼烧，持续停留每 0.5 秒再受 2 点（同一火团对同一人 0.5 秒内只结算一次）；
+// 自己的火焰同样会烧到自己，组队模式只是不伤队友；生命耗尽后熄灭
 function updateFires(match, dt) {
   const fires = match.fires;
   for (let i = fires.length - 1; i >= 0; i--) {
     const f = fires[i];
-    f.tick -= dt;
-    if (f.tick <= 0) {
-      f.tick += FIRE_TICK;
-      for (const p of match.players) {
-        if (!p.alive || p.id === f.owner) continue; // 不会烧到喷火者自己
-        if (match.mode === 'teams' && f.team != null && p.team === f.team) continue;
-        if (Math.abs(p.x - f.x) > f.r + p.width * 0.5) continue;
-        // 只烧站在火团所在高度附近（地面 / 平台顶面）的角色
-        if (Math.abs(p.y - f.y) > 26) continue;
-        damagePlayer(match, p, FIRE_DAMAGE, f.owner, 0, 0, {
-          fire: true,
-          x: p.x,
-          y: p.y - p.height * 0.5,
-        });
-      }
-    }
     f.life -= dt;
-    if (f.life <= 0) fires.splice(i, 1);
+    if (f.life <= 0) {
+      fires.splice(i, 1);
+      continue;
+    }
+    if (!f.hits) f.hits = new Map();
+    const now = match.time;
+    for (const p of match.players) {
+      if (!p.alive) continue;
+      // 组队模式只保护队友；火团主人自己不算队友，会被自己的火烧到
+      if (match.mode === 'teams' && f.team != null && p.team === f.team && p.id !== f.owner) continue;
+      if (Math.abs(p.x - f.x) > f.r + p.width * 0.5) continue;
+      // 角色碰撞盒 [p.y - p.height, p.y] 与火焰柱 [f.y - FIRE_HEIGHT, f.y + 4] 的重叠判定
+      if (p.y < f.y - FIRE_HEIGHT || p.y - p.height > f.y + 4) continue;
+      const next = f.hits.get(p.id);
+      if (next !== undefined && now < next) continue;
+      f.hits.set(p.id, now + FIRE_TICK);
+      damagePlayer(match, p, FIRE_DAMAGE, f.owner, 0, 0, {
+        fire: true,
+        x: p.x,
+        y: p.y - p.height * 0.5,
+      });
+    }
   }
 }
 
