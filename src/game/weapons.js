@@ -108,7 +108,7 @@ export const WEAPONS = [
     desc: '80 发大弹箱持续火力，散布大、换弹慢',
     kind: 'bullet',
     auto: true,
-    interval: 0.075,
+    interval: 0.0909, // 660 发/分
     damage: 8,
     headshot: 1.4,
     pellets: 1,
