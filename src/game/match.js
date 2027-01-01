@@ -5,6 +5,7 @@ import { clamp } from '../core/math.js';
 import { createPlayer, updatePlayer, updateAim, getMuzzle, getShoulderPoint, headZone, PHYS } from './player.js';
 import { WEAPONS } from './weapons.js';
 import { raycastSolids, raycastPlayers } from './combat.js';
+import { solidContainsPoint } from './geometry.js';
 import { createBotState, updateBot, getBotSkill, DEFAULT_BOT_SKILL } from './bot.js';
 import {
   initLoadout, refillSlots, randomizeBotLoadout, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, applyPendingLoadout,
@@ -27,6 +28,15 @@ export const HP_REGEN_DELAY = 4.0; // 脱战多久后开始呼吸回血
 export const HP_REGEN_RATE = 9; // 每秒回血
 export const HIT_FLASH_TIME = 0.24; // 受击闪白持续时间（角色闪白 / 受伤红屏共用）
 
+// 喷火器灼烧地面留下的火团（小团火焰）：持续 2 秒，每 0.5 秒对站在其中的敌人造成 2 点伤害
+export const FIRE_LIFE = 2.0;
+export const FIRE_TICK = 0.5;
+export const FIRE_DAMAGE = 2;
+export const FIRE_RADIUS = 26;
+const FIRE_MERGE_DX = 24; // 附近已有火团时刷新持续时间而不是叠加新火团
+const FIRE_MERGE_DY = 16;
+const MAX_FIRES = 48; // 单局最多同时存在的火团数
+
 // 准星命中标记的持续时间（秒）：普通命中 < 爆头 < 击杀
 const HIT_MARK_TIME = { hit: 0.2, head: 0.32, kill: 0.52 };
 const HIT_MARK_RANK = { hit: 1, head: 2, kill: 3 };
@@ -43,9 +53,11 @@ function baseMatch(world, opts = {}) {
     time: 0,
     players: [],
     bullets: [],
+    fires: [], // 地面火团（喷火器灼烧地面留下）：{ id, x, y, r, life, maxLife, tick, owner, team }
     particles: [],
     nextId: 1,
     bulletSeq: 0, // 子弹唯一编号（联机快照里带 id，客户端据此在两次快照之间连续外推）
+    fireSeq: 0, // 火团唯一编号（联机快照里带 id）
     local: null, // 本地玩家（单机主角 / 联机客户端自己的角色；服务器权威模拟中为 null）
     bot: null,
     botSkill: getBotSkill(opts.botSkill || DEFAULT_BOT_SKILL).id, // 人机实力档位（设置面板可改）
@@ -348,6 +360,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
     p.triggerPressed = false;
   }
 
+  updateFires(match, dt);
   updateBullets(match, dt);
 
   // 视觉：喷气尾焰、飘字、冲击波、粒子（服务器权威模拟中 headless=true 时跳过）
@@ -367,6 +380,11 @@ export function updateCosmetic(match, dt) {
   if (match.net) {
     for (const b of match.bullets) {
       if (b.kind === 'rocket' && Math.random() < dt * 80) spawnRocketTrail(match, b);
+    }
+    // 火团寿命本地平滑衰减（下一帧快照仍会以服务器为准覆盖）
+    for (let i = match.fires.length - 1; i >= 0; i--) {
+      match.fires[i].life -= dt;
+      if (match.fires[i].life <= 0) match.fires.splice(i, 1);
     }
   }
 
@@ -516,6 +534,13 @@ function updateBullets(match, dt) {
       // 打在墙面/板子上
       if (b.explode) {
         explode(match, sHit.x, sHit.y, b.explode, b.owner, b.color);
+      } else if (b.kind === 'flame') {
+        // 喷火器火焰落在朝上的地面/平台上：留下一小团火焰
+        if (isGroundSurface(solids, sHit.x, sHit.y)) {
+          const owner = match.players.find((p) => p.id === b.owner);
+          if (owner) spawnGroundFire(match, sHit.x, sHit.y, owner);
+        }
+        spawnSparks(match, sHit.x, sHit.y, b.color, 2, Math.atan2(-b.vy, -b.vx), 120, 0.9);
       } else {
         spawnSparks(match, sHit.x, sHit.y, b.color, 4, Math.atan2(-b.vy, -b.vx), 160, 0.9);
       }
@@ -531,6 +556,72 @@ function updateBullets(match, dt) {
       if (b.explode) explode(match, b.x, b.y, b.explode, b.owner, b.color);
       bullets.splice(i, 1);
     }
+  }
+}
+
+// ---------- 地面火团（喷火器） ----------
+
+function pointInSolids(solids, x, y) {
+  for (const s of solids) {
+    if (x < s.x || x > s.x + s.w || y < s.y || y > s.y + s.h) continue;
+    if (solidContainsPoint(s, x, y)) return true;
+  }
+  return false;
+}
+
+// 命中点是否为「朝上的地面」：命中点正下方是实心、正上方是空的（墙 / 天花板 / 下表面不算）
+function isGroundSurface(solids, x, y) {
+  return pointInSolids(solids, x, y + 4) && !pointInSolids(solids, x, y - 4);
+}
+
+// 在地面 (x, y) 生成 / 刷新一小团火焰：附近已有火团只刷新剩余寿命，避免 20 发/秒的喷火把火团堆满地图
+function spawnGroundFire(match, x, y, owner) {
+  for (const f of match.fires) {
+    if (Math.abs(f.x - x) <= FIRE_MERGE_DX && Math.abs(f.y - y) <= FIRE_MERGE_DY) {
+      f.life = FIRE_LIFE;
+      f.maxLife = FIRE_LIFE;
+      return f;
+    }
+  }
+  const fire = {
+    id: ++match.fireSeq,
+    x,
+    y,
+    r: FIRE_RADIUS,
+    life: FIRE_LIFE,
+    maxLife: FIRE_LIFE,
+    tick: FIRE_TICK,
+    owner: owner.id,
+    team: match.mode === 'teams' ? owner.team : null,
+  };
+  match.fires.push(fire);
+  if (match.fires.length > MAX_FIRES) match.fires.shift();
+  return fire;
+}
+
+// 推进所有火团：每 0.5 秒对站在火焰范围内的敌方玩家造成 2 点灼烧伤害；生命耗尽后熄灭
+function updateFires(match, dt) {
+  const fires = match.fires;
+  for (let i = fires.length - 1; i >= 0; i--) {
+    const f = fires[i];
+    f.tick -= dt;
+    if (f.tick <= 0) {
+      f.tick += FIRE_TICK;
+      for (const p of match.players) {
+        if (!p.alive || p.id === f.owner) continue; // 不会烧到喷火者自己
+        if (match.mode === 'teams' && f.team != null && p.team === f.team) continue;
+        if (Math.abs(p.x - f.x) > f.r + p.width * 0.5) continue;
+        // 只烧站在火团所在高度附近（地面 / 平台顶面）的角色
+        if (Math.abs(p.y - f.y) > 26) continue;
+        damagePlayer(match, p, FIRE_DAMAGE, f.owner, 0, 0, {
+          fire: true,
+          x: p.x,
+          y: p.y - p.height * 0.5,
+        });
+      }
+    }
+    f.life -= dt;
+    if (f.life <= 0) fires.splice(i, 1);
   }
 }
 
@@ -659,8 +750,11 @@ function damageVisuals(match, victim, dmg, ownerId, vx, vy, info = {}) {
   const hy = info.y ?? victim.y - victim.height * 0.6;
   const dirA = Math.atan2(-vy, -vx);
 
-  // 命中粒子 + 冲击波：爆头金色更大，普通红色
-  if (headshot) {
+  // 命中粒子 + 冲击波：爆头金色更大，普通红色；火焰灼烧用橙色火星
+  if (info.fire) {
+    spawnSparks(match, hx, hy, '#ff9d3c', 5, -Math.PI / 2, 200, 1.0);
+    spawnSparks(match, hx, hy, '#ffe1a1', 3, -Math.PI / 2, 140, 0.9);
+  } else if (headshot) {
     spawnSparks(match, hx, hy, '#ffd166', 12, dirA, 320, 1.0);
     spawnSparks(match, hx, hy, '#fff3c4', 6, dirA, 220, 0.8);
     addEffect(match, { type: 'ring', x: hx, y: hy, color: '#ffd166', r0: 3, r1: 26, life: 0.24, width: 2.4 });
@@ -712,7 +806,7 @@ function killVisuals(match, victim, killer, headshot) {
 function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   if (!victim.alive) return;
 
-  const headshot = !!info.headshot;
+  const headshot = !!info.headshot && !info.fire;
   const hx = info.x ?? victim.x;
   const hy = info.y ?? victim.y - victim.height * 0.6;
 
@@ -728,7 +822,7 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
 
   // 视觉：粒子 / 飘字 / 命中标记（服务器 headless 跳过）
   damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy });
-  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, x: hx, y: hy, vx, vy });
+  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, fire: !!info.fire, x: hx, y: hy, vx, vy });
 
   if (victim.hp <= 0) {
     victim.hp = 0;

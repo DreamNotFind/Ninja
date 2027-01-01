@@ -181,6 +181,40 @@ export function applyBullets(match, list) {
   });
 }
 
+// 地面火团（喷火器）：快照字段与客户端还原；位置固定，只需同步剩余寿命
+export function packFire(f) {
+  return {
+    i: f.id || 0,
+    x: r1(f.x), y: r1(f.y), r: r1(f.r || 26),
+    l: r2(f.life), m: r2(f.maxLife || 2),
+    o: f.owner || 0, t: f.team || 0,
+  };
+}
+
+export function applyFires(match, list) {
+  const src = Array.isArray(list) ? list : [];
+  const prev = new Map();
+  for (const f of match.fires || []) {
+    if (f && f.id) prev.set(f.id, f);
+  }
+  match.fires = src.map((f) => {
+    const old = f.i ? prev.get(f.i) : null;
+    return {
+      id: f.i || 0,
+      x: f.x,
+      y: f.y,
+      r: f.r || 26,
+      life: f.l,
+      maxLife: f.m || f.l || 2,
+      tick: 0,
+      owner: f.o || 0,
+      team: f.t || null,
+      // 已有火团时保留本地平滑衰减后的寿命，避免 30Hz 快照间轻微跳动
+      ...(old && old.life <= f.l && old.life > f.l - 0.12 ? { life: old.life } : {}),
+    };
+  });
+}
+
 // 应用整帧快照：创建/更新/移除玩家与子弹，绑定本地玩家
 export function applySnapshot(match, snap, rosterMap, myId) {
   const list = Array.isArray(snap.p) ? snap.p : [];
@@ -216,6 +250,7 @@ export function applySnapshot(match, snap, rosterMap, myId) {
     if (!seen.has(match.players[i].id)) match.players.splice(i, 1);
   }
   applyBullets(match, snap.b);
+  applyFires(match, snap.f);
   match.time = Number.isFinite(snap.tm) ? snap.tm : match.time;
   match.local = match.players.find((p) => p.id === myId) || null;
   return match.local;

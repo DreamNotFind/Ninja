@@ -66,8 +66,9 @@ export class Renderer {
 
     drawLanterns(ctx, world, time);
 
-    // 子弹画在地形之上、角色之下
+    // 子弹与地面火团画在地形之上、角色之下
     drawBullets(ctx, match, time);
+    drawFires(ctx, match, time);
 
     // 角色：先影子，再本体，最后血条/名字
     for (const p of match.players) {
@@ -307,6 +308,82 @@ function drawTracer(ctx, b, nx, ny, len, lw, glowW) {
   ctx.arc(b.x, b.y, Math.max(1.4, lw * 0.86), 0, TAU);
   ctx.fill();
   ctx.restore();
+}
+
+// 地面火团（喷火器灼烧地面留下的小团火焰）：贴地暖光 + 多簇摇摆火舌 + 升腾火星
+function drawFires(ctx, match, time) {
+  const fires = match.fires;
+  if (!fires || !fires.length) return;
+  for (const f of fires) {
+    const age = f.maxLife - f.life;
+    const a = clamp(Math.min(age / 0.1, f.life / 0.32), 0, 1);
+    if (a <= 0.01) continue;
+    const seed = (f.id || 0) * 1.7 + f.x * 0.013 + f.y * 0.021;
+    const r = f.r || 26;
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 地面暖光
+    const gg = ctx.createRadialGradient(0, -5, 0, 0, -5, r * 1.25);
+    gg.addColorStop(0, `rgba(255,150,60,${0.42 * a})`);
+    gg.addColorStop(0.5, `rgba(255,110,40,${0.16 * a})`);
+    gg.addColorStop(1, 'rgba(255,90,30,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.ellipse(0, -2, r * 1.25, r * 0.58, 0, 0, TAU);
+    ctx.fill();
+
+    // 火舌：几簇高低错落、随时间摇摆的小火苗
+    const tongues = [
+      [-0.62, 18], [-0.3, 24], [0.02, 30], [0.34, 22], [0.66, 16],
+    ];
+    for (let i = 0; i < tongues.length; i++) {
+      const [ox, hh] = tongues[i];
+      const ph = time * (7.5 + i * 0.9) + seed + i * 1.3;
+      const sway = Math.sin(ph) * 3.4;
+      const h = hh * (0.78 + 0.22 * Math.sin(ph * 1.7 + 0.6)) * a;
+      const baseX = ox * r * 0.72;
+      const w = (5.2 + (i === 2 ? 1.6 : 0)) * (0.6 + 0.4 * a);
+      const tipX = baseX + sway;
+      const tipY = -h;
+      // 外焰（橙红）
+      ctx.fillStyle = `rgba(255,104,32,${0.72 * a})`;
+      ctx.beginPath();
+      ctx.moveTo(baseX - w, 0);
+      ctx.quadraticCurveTo(baseX - w * 0.9, -h * 0.5, tipX, tipY);
+      ctx.quadraticCurveTo(baseX + w * 0.9, -h * 0.5, baseX + w, 0);
+      ctx.closePath();
+      ctx.fill();
+      // 内焰（亮黄）
+      ctx.fillStyle = `rgba(255,206,96,${0.85 * a})`;
+      ctx.beginPath();
+      ctx.moveTo(baseX - w * 0.55, 0);
+      ctx.quadraticCurveTo(baseX - w * 0.45, -h * 0.36, baseX + sway * 0.55, -h * 0.62);
+      ctx.quadraticCurveTo(baseX + w * 0.45, -h * 0.36, baseX + w * 0.55, 0);
+      ctx.closePath();
+      ctx.fill();
+      // 焰心（近白）
+      ctx.fillStyle = `rgba(255,246,214,${0.75 * a})`;
+      ctx.beginPath();
+      ctx.ellipse(baseX, -h * 0.16, w * 0.32, h * 0.16, 0, 0, TAU);
+      ctx.fill();
+    }
+
+    // 升腾的火星
+    for (let i = 0; i < 4; i++) {
+      const t = (time * (0.8 + i * 0.17) + seed * 0.37 + i * 0.29) % 1;
+      const fx = Math.sin(seed + i * 2.1) * 0.5 * r * 1.2 + Math.sin(t * 6.2 + i) * 3;
+      const fy = -8 - t * 26;
+      const rr = 1.7 * (1 - t) * a + 0.4;
+      ctx.fillStyle = `rgba(255,${i % 2 ? 190 : 150},${i % 2 ? 90 : 50},${(1 - t) * 0.85 * a})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, rr, 0, TAU);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
 }
 
 function drawBullets(ctx, match, time = 0) {
