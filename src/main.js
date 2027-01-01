@@ -3,7 +3,7 @@ import { Input, loadBindings, keyLabel } from './core/input.js';
 import { Camera } from './core/camera.js';
 import { startLoop } from './core/loop.js';
 import { createWorld } from './game/world.js';
-import { createMatch, updateMatch, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, HIT_FLASH_TIME } from './game/match.js';
+import { createMatch, updateMatch, selectWeapon, queueWeaponSelect, switchSlot, swapSlot, HIT_FLASH_TIME, BURN_TIME } from './game/match.js';
 import { WEAPONS, getWeapon, weaponIndex, DEFAULT_PRIMARY, DEFAULT_SECONDARY } from './game/weapons.js';
 import { PHYS, getShoulderPoint } from './game/player.js';
 import { normalizeMapDef } from './game/mapdef.js';
@@ -405,7 +405,65 @@ const ui = {
   flash: document.getElementById('damage-flash'),
   hudTag: document.getElementById('hud-tag'),
   pauseNote: document.getElementById('menu-pause-note'),
+  statusEffects: document.getElementById('status-effects'),
+  fxBurn: document.getElementById('fx-burn'),
+  fxSlow: document.getElementById('fx-slow'),
 };
+
+// 左下角状态框上方的效果图标状态（燃烧 / 冰冻，按顺序从左到右显示，图标底部细条为剩余时间）
+const statusFx = {
+  burn: { el: ui.fxBurn, bar: ui.fxBurn ? ui.fxBurn.querySelector('.fx-bar') : null, on: null, sec: -1, max: BURN_TIME },
+  slow: { el: ui.fxSlow, bar: ui.fxSlow ? ui.fxSlow.querySelector('.fx-bar') : null, on: null, sec: -1, max: 0 },
+};
+
+function syncStatusFx(p) {
+  if (!ui.statusEffects) return;
+  const alive = !!(p && p.alive);
+  const burnT = alive ? Math.max(0, p.burnT || 0) : 0;
+  const slowT = alive ? Math.max(0, p.slowT || 0) : 0;
+
+  // 燃烧（喷火器 / 地面火团）
+  const burnOn = burnT > 0;
+  if (statusFx.burn.on !== burnOn) {
+    statusFx.burn.on = burnOn;
+    statusFx.burn.el.hidden = !burnOn;
+  }
+  if (burnOn) {
+    statusFx.burn.bar.style.transform = `scaleX(${Math.min(1, burnT / statusFx.burn.max).toFixed(3)})`;
+    const sec = Math.ceil(burnT * 10) / 10;
+    if (statusFx.burn.sec !== sec) {
+      statusFx.burn.sec = sec;
+      statusFx.burn.el.title = `燃烧：每 1 秒受到 1 点伤害（剩余 ${sec.toFixed(1)} 秒）`;
+      statusFx.burn.el.setAttribute('aria-label', `燃烧 剩余 ${sec.toFixed(1)} 秒`);
+    }
+  } else {
+    statusFx.burn.sec = -1;
+  }
+
+  // 冰冻（冰冻枪命中减速）：记录本次减速的初始时长，用于剩余时间条的进度
+  const slowOn = slowT > 0;
+  if (slowOn) statusFx.slow.max = Math.max(statusFx.slow.max || 0, slowT);
+  if (statusFx.slow.on !== slowOn) {
+    statusFx.slow.on = slowOn;
+    statusFx.slow.el.hidden = !slowOn;
+    if (!slowOn) statusFx.slow.max = 0;
+  }
+  if (slowOn) {
+    statusFx.slow.bar.style.transform = `scaleX(${Math.min(1, slowT / (statusFx.slow.max || slowT)).toFixed(3)})`;
+    const sec = Math.ceil(slowT * 10) / 10;
+    if (statusFx.slow.sec !== sec) {
+      statusFx.slow.sec = sec;
+      const pct = Math.round((p.slowAmt || 0) * 100);
+      statusFx.slow.el.title = `冰冻：${pct > 0 ? `移动速度降低 ${pct}%` : '移动变慢'}（剩余 ${sec.toFixed(1)} 秒）`;
+      statusFx.slow.el.setAttribute('aria-label', `冰冻 剩余 ${sec.toFixed(1)} 秒`);
+    }
+  } else {
+    statusFx.slow.sec = -1;
+  }
+
+  const any = burnOn || slowOn;
+  if (ui.statusEffects.hidden === any) ui.statusEffects.hidden = !any;
+}
 
 // HUD 左下角主 / 副武器槽位（点击可直接切换，触摸屏也能用）
 const slotEls = {};
@@ -528,6 +586,9 @@ function syncHud() {
     shownDeaths = local.deaths;
     ui.deaths.textContent = String(local.deaths);
   }
+
+  // 状态效果图标（左下角状态框上方）：燃烧 / 冰冻
+  syncStatusFx(local);
 
   // 阵亡倒计时与中央武器列表
   deathPicker.update(local, pickerOpen);
@@ -946,8 +1007,8 @@ function playEventAudio(ev) {
       break;
     }
     case 'damage': {
-      // 火焰灼烧 / 刺网割伤按固定间隔跳伤，不重复播命中确认音（自身被烧被割仍有受伤提示）
-      if (!ev.fire && !ev.net && ev.by === local.id && ev.target !== local.id) audio.play(ev.headshot ? 'headshot' : 'hit', { local: true });
+      // 火焰灼烧 / 燃烧 / 刺网割伤按固定间隔跳伤，不重复播命中确认音（自身被烧被割仍有受伤提示）
+      if (!ev.fire && !ev.net && !ev.burn && ev.by === local.id && ev.target !== local.id) audio.play(ev.headshot ? 'headshot' : 'hit', { local: true });
       if (ev.target === local.id) audio.play('hurt', { local: true });
       break;
     }
@@ -1073,7 +1134,7 @@ function updateNetPlay(dt) {
       playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
-        if (!ev.fire && !ev.net) {
+        if (!ev.fire && !ev.net && !ev.burn) {
           if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
           if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
         }
@@ -1222,7 +1283,7 @@ startLoop({
       playEventAudio(ev);
       if ((ev.type === 'weaponSwitch' || ev.type === 'weaponSelect') && ev.id === local.id) saveLoadout();
       if (ev.type === 'damage') {
-        if (!ev.fire && !ev.net) {
+        if (!ev.fire && !ev.net && !ev.burn) {
           if (ev.by === local.id && local.alive) camera.addShake(ev.headshot ? 0.32 : 0.16);
           if (ev.target === local.id) camera.addShake(0.24 + Math.min(0.5, ev.dmg / 60));
         }

@@ -590,7 +590,7 @@ export function createHub(opts = {}) {
         return err(state.conn, '护盾未生效：仅存活的练习房房主可用');
       }
       player.shielded = msg.enabled;
-      if (player.shielded) player.slowT = player.slowAmt = player.hitFlash = 0;
+      if (player.shielded) player.slowT = player.slowAmt = player.burnT = player.burnTick = player.burnBy = player.hitFlash = 0;
       return;
     }
 

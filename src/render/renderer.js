@@ -90,6 +90,7 @@ export class Renderer {
         ctx.restore();
       }
       if (p.slowT > 0) drawFrost(ctx, p, time);
+      if (p.burnT > 0) drawBurn(ctx, p, time);
     }
     for (const p of match.players) {
       if (!p.alive) continue;
@@ -244,6 +245,32 @@ function drawFrost(ctx, p, time) {
     ctx.lineTo(x, y + 4);
     ctx.lineTo(x - 2.4, y);
     ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// 燃烧状态（喷火器点燃 / 踩到火团）：角色身上窜起的火苗与火星，快熄灭时淡出
+function drawBurn(ctx, p, time) {
+  const k = clamp((p.burnT || 0) / 0.5, 0, 1);
+  if (k <= 0) return;
+  const h = p.height || 72;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const ph = (time * 1.35 + i * 0.37) % 1;
+    const fx = p.x + Math.sin(time * 7.5 + i * 1.9) * (6 + i * 1.3);
+    const fy = p.y - h * (0.08 + ph * 0.95) - 4;
+    const a = Math.sin(Math.PI * Math.min(1, ph * 1.15)) * 0.62 * k;
+    if (a <= 0.01) continue;
+    const r = 7 + (1 - ph) * 5;
+    const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, r);
+    g.addColorStop(0, `rgba(255, 240, 185, ${a})`);
+    g.addColorStop(0.45, `rgba(255, 150, 55, ${a * 0.72})`);
+    g.addColorStop(1, 'rgba(255, 70, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(fx, fy, r, 0, TAU);
     ctx.fill();
   }
   ctx.restore();

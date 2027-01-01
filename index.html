@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ninja Arena · v1.8.0</title>
+  <title>Ninja Arena · v1.9.0</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
@@ -117,7 +117,7 @@
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
       </div>
-      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.8.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
+      <p class="home-sub">夜战火柴人射击 · <button type="button" id="home-version" class="home-version" title="查看更新日志">v1.9.0 · 更新日志</button> · <button type="button" class="home-version" id="cs-open">云存档</button> · <button type="button" class="home-version home-account" id="home-account" title="登录或注册账号">访客 · 登录</button></p>
       <dialog id="cs-panel" aria-label="个人云存档" style="margin:auto;background:#112037;color:#eef7ff;border:1px solid #5395aa;border-radius:18px;padding:22px;width:min(400px,92vw);line-height:1.7">
         <style>#cs-panel::backdrop{background:#030917cc}#cs-panel fieldset{border:0;min-width:0}#cs-panel :is(button,input){border:1px solid #4c7995;background:#192f49;color:#e5f7ff;padding:10px;border-radius:8px;margin:5px 2px;max-width:100%}#cs-panel button{cursor:pointer;color:#83eadb}#cs-panel input{width:54%}#cs-panel p{font-size:14px;margin:12px 0}</style>
         <fieldset id="cs-fields">
@@ -468,7 +468,7 @@
       <header class="title">
         <span class="dot"></span>
         <h1>NINJA <b>ARENA</b></h1>
-        <span class="tag" id="hud-tag">v1.8.0 · 单人 / 联机房间</span>
+        <span class="tag" id="hud-tag">v1.9.0 · 单人 / 联机房间</span>
       </header>
 
       <div class="score" aria-label="战绩">
@@ -485,7 +485,25 @@
     </div>
 
     <div class="hud-bottom">
-      <section class="panel status">
+      <div class="hud-left">
+        <!-- 人物状态效果图标：显示在左下角状态框的上方（框外），从左到右排列 -->
+        <div id="status-effects" class="status-effects" aria-label="当前状态效果" hidden>
+          <div class="fx fx-burn" id="fx-burn" role="img" aria-label="燃烧" title="燃烧">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12.7 1.8c.4 3.1-2.8 4.7-2.8 7.6 0 1.1.6 2 1.6 2.5-.1-1.9 1-3.1 1.9-4.1.7 1.8 4.1 3.5 4.1 7.4 0 3.9-3 7.1-7.1 7.1S3 19.1 3 15.2c0-2.9 1.5-4.7 3-6.5 1.1-1.3 2.2-2.6 2.4-4.5 1.9.9 3.2 2.1 3.6 3.6.5-2 .4-4.1.7-6z" fill="currentColor"/>
+              <path d="M12 21.3c-1.8 0-3.2-1.3-3.2-3.2 0-1.5 1-2.4 1.8-3.3.5.8 1.1 1.2 1.8 1.8.9.8 2.8 1.4 2.8 3.3 0 1.2-.9 2.1-1.6 2.5-.5.3-1 .9-1.6.9z" fill="#ffe9b0"/>
+            </svg>
+            <i class="fx-bar"></i>
+          </div>
+          <div class="fx fx-slow" id="fx-slow" role="img" aria-label="冰冻" title="冰冻">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.6v18.8M4 7.3l16 9.4M20 7.3 4 16.7"/>
+              <path d="M12 6.3 9.9 4.2M12 6.3l2.1-2.1M12 17.7l-2.1 2.1M12 17.7l2.1 2.1M7.6 9.5 5 8.8M7.6 14.5 5 15.2M16.4 9.5 19 8.8M16.4 14.5 19 15.2"/>
+            </svg>
+            <i class="fx-bar"></i>
+          </div>
+        </div>
+        <section class="panel status">
         <div class="vital hp">
           <span class="label">生命</span>
           <div class="bar"><i id="hp-fill"></i></div>
@@ -520,6 +538,7 @@
           </div>
         </div>
       </section>
+      </div>
     </div>
   </div>
 

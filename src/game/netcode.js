@@ -68,7 +68,7 @@ export function packPlayer(p) {
     ab: r2(p.airBlend), ph: r2(p.runPhase), cm: r2(p.crouchMove),
     og: p.onGround ? 1 : 0, cy: r2(p.coyote), jb: r2(p.jumpBuffer), jh: p.jumpHeld ? 1 : 0,
     rt: r2(p.rollT), ru: p.rollUsed ? 1 : 0, rx: r2(p.rollDirX), ry: r2(p.rollDirY),
-    st: r2(p.slowT), sa: r2(p.slowAmt),
+    st: r2(p.slowT), sa: r2(p.slowAmt), bt: r2(p.burnT || 0),
     mf: r2(p.muzzleFlash), ft: r2(p.flameT || 0), rc: r2(p.recoil), hf: r2(p.hitFlash), rg: p.regenning ? 1 : 0,
     w: p.weapon, am: p.ammo, rl: r2(p.reloadT), sl: p.slot === 'secondary' ? 1 : 0,
     s0: [s0.weapon, s0.ammo], s1: [s1.weapon, s1.ammo],
@@ -114,6 +114,7 @@ export function applyPlayerSnap(p, s) {
   p.rollDirY = s.ry;
   p.slowT = s.st;
   p.slowAmt = s.sa;
+  p.burnT = s.bt || 0;
   p.muzzleFlash = s.mf;
   p.flameT = s.ft || 0;
   p.recoil = s.rc;
@@ -147,6 +148,7 @@ export function packBullet(b) {
     i: b.id || 0,
     x: r1(b.x), y: r1(b.y), vx: r0(b.vx), vy: r0(b.vy),
     c: b.color || '#ffffff', k: b.kind || 'bullet', l: r1(b.life), m: r1(b.maxLife),
+    g: r0(b.gravity || 0),
   };
 }
 
@@ -176,6 +178,7 @@ export function applyBullets(match, list) {
       kind: b.k || 'bullet',
       life: b.l,
       maxLife: b.m || b.l || 1,
+      gravity: b.g || 0,
       hit: null,
     };
   });
@@ -378,6 +381,7 @@ export function smoothRemotePlayers(match, dt, history = null, displayTick = nul
 // 客户端子弹外推（两次快照之间保持飞行平滑；新快照到达时以服务器位置为准）
 export function extrapolateBullets(match, dt) {
   for (const b of match.bullets) {
+    if (b.gravity) b.vy += b.gravity * dt; // 与服务端一致：抛物线弹道（刀片刺网弹）在客户端同样受重力下坠
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     const sp = Math.hypot(b.vx, b.vy);

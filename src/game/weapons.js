@@ -28,6 +28,8 @@
 //   explode   { radius 爆风半径, damage 中心爆风伤害, min 边缘伤害, selfMult 自伤倍率, knock 爆风击退 }；爆风伤害在 min~damage 间按距离衰减
 //   heal      命中敌人时给自己回复的生命，不超过生命上限
 //   slow      { amount 减速比例, time 持续秒数 }；重复命中取更强效果并刷新时长
+//   burn      true = 命中敌人 / 落地的火焰接触敌人时挂上燃烧状态（每秒 1 点伤害，持续数秒，重复施加刷新时长）
+//   gravity   子弹飞行中受到的重力加速度（px/s²，向下为正）：弹道下坠成抛物线，缺省 0 为直线弹道
 //   net       { life 落地持续秒数, tick 结算间隔, damage 每次割伤, radius 半径, height 伤害区高度 }；弹丸命中朝上的地面时铺开一张刀片刺网
 export const WEAPONS = [
   // ==================== 主武器 ====================
@@ -200,7 +202,7 @@ export const WEAPONS = [
     short: '喷火器',
     slot: 'primary',
     typeLabel: '近距离喷火器',
-    desc: '喷射大片火焰，贴脸持续灼烧，射程只有 300',
+    desc: '喷射大片火焰，贴脸持续灼烧并点燃敌人（每秒 1 点），射程只有 300',
     kind: 'flame',
     auto: true,
     interval: 0.05,
@@ -216,6 +218,7 @@ export const WEAPONS = [
     muzzle: 39,
     muzzleY: 0.2,
     color: '#ff9d3c',
+    burn: true,
   },
 
   // ==================== 副武器 ====================
@@ -342,7 +345,7 @@ export const WEAPONS = [
     short: '刺网',
     slot: 'secondary',
     typeLabel: '刀片刺网发射器',
-    desc: '射出高速刀片刺网：直击 22 伤害；落在地面铺开 5 秒，踩中立刻并每 0.5 秒受 5 点割伤（自己也会中招）',
+    desc: '抛射刀片刺网：直击 22 伤害；落在地面铺开 5 秒，踩中立刻并每 0.5 秒受 5 点割伤（自己也会中招）',
     kind: 'net',
     auto: false,
     interval: 0.85,
@@ -350,7 +353,8 @@ export const WEAPONS = [
     headshot: 1.25,
     pellets: 1,
     spread: 0.012,
-    speed: 1500,
+    speed: 1000,
+    gravity: 900, // 刀片刺网弹受重力下坠，弹道呈抛物线
     range: 1050,
     knock: 70,
     mag: 2,

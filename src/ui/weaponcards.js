@@ -70,6 +70,14 @@ export function weaponStatRows(w) {
     });
   }
 
+  if (w.gravity) {
+    rows.push({
+      label: '弹道',
+      value: '重力下坠',
+      hint: `弹丸飞行中受重力（${w.gravity} px/s²）下坠，弹道为抛物线：远距离需要抬枪补偿；射程按实际飞行路程计`,
+    });
+  }
+
   if (w.explode) {
     rows.push({
       label: '爆风',
@@ -102,8 +110,8 @@ export function weaponStatRows(w) {
     { label: '弹夹', value: `${w.mag} 发`, hint: '一个弹夹的子弹数' },
     { label: '换弹', value: `${w.reload.toFixed(2)} s`, hint: '换弹期间不能开火；切枪会打断换弹' },
     { label: '持续 DPS', value: sustain.toFixed(1), hint: '打空一个弹夹 + 一次换弹的周期内平均每秒伤害' },
-    { label: '弹速', value: `${w.speed}`, hint: '子弹飞行速度（px/s），越快越难躲' },
-    { label: '射程', value: `${w.range}`, hint: '子弹最远飞行距离（px）' },
+    { label: '弹速', value: `${w.speed}`, hint: '子弹初速（px/s），越快越难躲；带重力的弹道会随飞行下坠' },
+    { label: '射程', value: `${w.range}`, hint: '子弹最远飞行距离（px，按飞过的路程计）' },
     { label: '散布', value: `${spreadDeg.toFixed(1)}°`, hint: '瞄准方向的随机偏移角度，越小越准' },
     { label: '击退', value: String(w.knock), hint: '命中时的击退与枪身后坐强度' },
   );

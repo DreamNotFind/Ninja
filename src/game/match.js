@@ -39,6 +39,12 @@ const FIRE_MERGE_DX = 24; // 附近已有火团时刷新持续时间而不是叠
 const FIRE_MERGE_DY = 16;
 const MAX_FIRES = 48; // 单局最多同时存在的火团数
 
+// 燃烧状态：被喷火器火焰命中或踩到地面火团时挂上，每 1 秒造成 1 点伤害，持续 3 秒
+// （重复施加只刷新剩余时间，不叠加；同一玩家同一时间只有一层燃烧）
+export const BURN_TIME = 3.0;
+export const BURN_TICK = 1.0;
+export const BURN_DAMAGE = 1;
+
 // 刀片刺网（副武器「刀片刺网」落地铺开）：数值由武器 net 字段提供，这里只是默认与上限
 const NET_FALLBACK = { life: 5, tick: 0.5, damage: 5, radius: 34, height: 30 };
 const NET_MERGE_DX = 26; // 附近已有刺网时刷新持续时间而不是叠一张新网（避免同一处叠网双倍结算）
@@ -303,7 +309,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
     if (ctl.frozen) continue; // 联机：该 tick 没有对应输入帧，角色整体保持不动（与客户端预测步数一致）
     // 单人训练或服务器下发的房间参数：锁定生命、无限弹药、无限喷气
     if (p.alive && p.lab) {
-      if (p.lab.guard) { p.hp = p.maxHp; p.hitFlash = 0; p.slowT = p.slowAmt = 0; }
+      if (p.lab.guard) { p.hp = p.maxHp; p.hitFlash = 0; p.slowT = p.slowAmt = 0; p.burnT = p.burnTick = p.burnBy = 0; }
       if (p.lab.ammo) { refillSlots(p); p.reloadT = 0; }
       if (p.lab.jet) p.energy = PHYS.ENERGY_MAX;
     }
@@ -371,6 +377,7 @@ export function updateMatch(match, dt, localCtl, controls = null) {
     p.triggerPressed = false;
   }
 
+  updateBurns(match, dt);
   updateFires(match, dt);
   updateNets(match, dt);
   updateBullets(match, dt);
@@ -480,6 +487,8 @@ function tryFire(match, p) {
       explode: w.explode || null,
       heal: w.heal || 0,
       slow: w.slow || null,
+      burn: !!w.burn, // 命中点燃目标（喷火器）
+      gravity: w.gravity || 0, // 弹道下坠加速度（刀片刺网弹）
       net: w.net || null,
     });
   }
@@ -502,6 +511,7 @@ function updateBullets(match, dt) {
   const solids = match.world.solids;
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
+    if (b.gravity) b.vy += b.gravity * dt; // 受重力下坠（刀片刺网弹等抛物线弹道）
     const x1 = b.x + b.vx * dt;
     const y1 = b.y + b.vy * dt;
 
@@ -525,6 +535,8 @@ function updateBullets(match, dt) {
       if (b.heal && !victim.shielded && !victim.lab?.guard) healPlayer(match, b.owner, b.heal);
       // 减速：命中使目标移动变慢
       if (!victim.shielded && b.slow && victim.alive && !(victim.lab && victim.lab.guard)) applySlow(victim, b.slow.amount, b.slow.time);
+      // 点燃：喷火器火焰命中挂上燃烧状态（锁定生命的无敌状态不点燃）
+      if (b.burn && victim.alive && !victim.shielded && !(victim.lab && victim.lab.guard)) applyBurn(victim, b.owner);
       damagePlayer(match, victim, dmg, b.owner, b.vx, b.vy, { headshot, x: hx, y: hy });
 
       if (b.explode) {
@@ -636,6 +648,13 @@ function floorHazardHitsTeam(match, piece, p) {
   return !(match.mode === 'teams' && piece.team != null && p.team === piece.team && p.id !== piece.owner);
 }
 
+// 推进所有玩家的燃烧状态（每 1 秒 1 点伤害）
+function updateBurns(match, dt) {
+  for (const p of match.players) {
+    if (p.alive) updateBurn(match, p, dt);
+  }
+}
+
 // 推进所有火团：角色碰到任意一团火（火焰柱从地面往上 FIRE_HEIGHT 高）就受灼烧，
 // 但所有火团对同一玩家共用 0.5 秒冷却——不管同时踩着几团火，0.5 秒内只结算一次 2 点；
 // 碰到瞬间立刻结算一次，持续停留每 0.5 秒一次
@@ -658,6 +677,7 @@ function updateFires(match, dt) {
       break;
     }
     if (!src) continue;
+    applyBurn(p, src.owner); // 站在火里会持续点燃（每帧刷新燃烧持续时间）
     const next = match.fireNext.get(p.id);
     if (next !== undefined && now < next) continue;
     match.fireNext.set(p.id, now + FIRE_TICK);
@@ -666,6 +686,39 @@ function updateFires(match, dt) {
       x: p.x,
       y: p.y - p.height * 0.5,
     });
+  }
+}
+
+// ---------- 燃烧状态（喷火器命中 / 地面火团） ----------
+
+// 挂上 / 刷新燃烧：剩余时间刷新为 BURN_TIME；首次点燃从 1 秒后跳第一次伤害（重复施加不重置跳动节奏）
+function applyBurn(p, ownerId) {
+  if (!p || !p.alive) return;
+  if (!(p.burnT > 0)) p.burnTick = BURN_TICK;
+  p.burnT = Math.max(p.burnT || 0, BURN_TIME);
+  p.burnBy = ownerId || 0;
+}
+
+// 推进燃烧状态：每 1 秒造成 1 点伤害（持续 3 秒共 3 跳 3 点）；燃尽 / 阵亡后自动清除
+function updateBurn(match, p, dt) {
+  if (!(p.burnT > 0)) return;
+  p.burnT = Math.max(0, p.burnT - dt);
+  p.burnTick -= dt;
+  if (p.burnTick <= 0) {
+    p.burnTick += BURN_TICK;
+    if (p.burnTick <= 0) p.burnTick = BURN_TICK;
+    if (p.alive) {
+      damagePlayer(match, p, BURN_DAMAGE, p.burnBy, 0, 0, {
+        burn: true,
+        x: p.x,
+        y: p.y - p.height * 0.5,
+      });
+    }
+  }
+  if (p.burnT <= 0 || !p.alive) {
+    p.burnT = 0;
+    p.burnTick = 0;
+    p.burnBy = 0;
   }
 }
 
@@ -857,12 +910,12 @@ function damageVisuals(match, victim, dmg, ownerId, vx, vy, info = {}) {
   const hy = info.y ?? victim.y - victim.height * 0.6;
   const dirA = Math.atan2(-vy, -vx);
 
-  // 命中粒子 + 冲击波：爆头金色更大，普通红色；火焰灼烧用橙色火星，刺网割伤用银白 + 绯红火花
+  // 命中粒子 + 冲击波：爆头金色更大，普通红色；火焰灼烧 / 燃烧用橙色火星，刺网割伤用银白 + 绯红火花
   if (info.net) {
     spawnSparks(match, hx, hy, '#ffd0d8', 6, -Math.PI / 2, 240, 1.2);
     spawnSparks(match, hx, hy, '#ff6b81', 5, -Math.PI / 2, 170, 1.0);
     addEffect(match, { type: 'ring', x: hx, y: hy, color: '#ff8fa3', r0: 4, r1: 20, life: 0.18, width: 1.8 });
-  } else if (info.fire) {
+  } else if (info.fire || info.burn) {
     spawnSparks(match, hx, hy, '#ff9d3c', 5, -Math.PI / 2, 200, 1.0);
     spawnSparks(match, hx, hy, '#ffe1a1', 3, -Math.PI / 2, 140, 0.9);
   } else if (headshot) {
@@ -917,7 +970,7 @@ function killVisuals(match, victim, killer, headshot) {
 function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   if (!victim.alive) return;
 
-  const headshot = !!info.headshot && !info.fire && !info.net;
+  const headshot = !!info.headshot && !info.fire && !info.net && !info.burn;
   const hx = info.x ?? victim.x;
   const hy = info.y ?? victim.y - victim.height * 0.6;
 
@@ -932,8 +985,8 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
   victim.vx += (vx / sp) * 34 * (headshot ? 1.3 : 1); // 爆头击退更猛一点
 
   // 视觉：粒子 / 飘字 / 命中标记（服务器 headless 跳过）
-  damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy, fire: !!info.fire, net: !!info.net });
-  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, fire: !!info.fire, net: !!info.net, x: hx, y: hy, vx, vy });
+  damageVisuals(match, victim, dmg, ownerId, vx, vy, { headshot, x: hx, y: hy, fire: !!info.fire, net: !!info.net, burn: !!info.burn });
+  match.events.push({ type: 'damage', target: victim.id, by: ownerId, dmg, headshot, fire: !!info.fire, net: !!info.net, burn: !!info.burn, x: hx, y: hy, vx, vy });
 
   if (victim.hp <= 0) {
     victim.hp = 0;
@@ -947,6 +1000,9 @@ function damagePlayer(match, victim, dmg, ownerId, vx, vy, info = {}) {
     victim.jetPower = 0;
     victim.jetting = false;
     victim.rollT = 0;
+    victim.burnT = 0; // 阵亡清除燃烧（重生后不再灼烧）
+    victim.burnTick = 0;
+    victim.burnBy = 0;
 
     const killer = match.players.find((p) => p.id === ownerId) || null;
     // 自杀（火箭跳 / 自己的爆炸）不计击杀
@@ -977,6 +1033,7 @@ export function playNetEvent(match, ev) {
         headshot: !!ev.headshot,
         fire: !!ev.fire,
         net: !!ev.net,
+        burn: !!ev.burn,
         x: ev.x,
         y: ev.y,
       });
@@ -1098,6 +1155,9 @@ function respawnPlayer(match, p) {
   p.flameT = 0;
   p.recoil = 0;
   p.hitFlash = 0;
+  p.burnT = 0;
+  p.burnTick = 0;
+  p.burnBy = 0;
   if (match.fireNext) match.fireNext.delete(p.id); // 重生后重新计算火焰灼烧冷却
   if (p.ai) {
     p.ai.aggroT = getBotSkill(match.botSkill).aggro;
