@@ -22,6 +22,9 @@
 //   muzzle    枪口在模型横轴上的位置（未缩放的模型坐标，握把为原点、朝右为正）：决定子弹出生点、枪口火光位置，需与 render/gun.js 的模型一致
 //   muzzleY   枪口在模型纵轴上的偏移（未缩放，负数向上）：同上，需与 render/gun.js 的模型一致
 //   color     主题色（hex）：弹道 / 命中特效 / 武器库与 HUD 槽位的强调色
+//   tracer    弹道描边配色（可选，仅普通曳光弹 / 能量束 / 冰晶弹丸用）：{ core 亮芯色, edge 暗描边色 }
+//             亮芯沿用主题色（深色背景靠它 + 外发光看清），暗描边是同色系的深色（浅色背景靠它出轮廓），
+//             未填时由 color 自动推导深色描边
 //
 // 特殊字段（可选，只有部分武器带；缺省即不触发对应机制）：
 //   pierce    可额外穿透的敌人数量（穿透子弹不会消失，从命中点继续，每穿过一个敌人减 1）
@@ -55,6 +58,7 @@ export const WEAPONS = [
     muzzle: 35,
     muzzleY: -0.5,
     color: '#5eead4',
+    tracer: { core: '#5eead4', edge: '#0a4f48' },
   },
   {
     id: 'smg',
@@ -78,6 +82,7 @@ export const WEAPONS = [
     muzzle: 26,
     muzzleY: -1.4,
     color: '#7dd3fc',
+    tracer: { core: '#7dd3fc', edge: '#0b4a78' },
   },
   {
     id: 'shotgun',
@@ -101,6 +106,7 @@ export const WEAPONS = [
     muzzle: 36,
     muzzleY: -0.6,
     color: '#ffb86b',
+    tracer: { core: '#ffb86b', edge: '#7a3a08' },
   },
   {
     id: 'lmg',
@@ -124,6 +130,7 @@ export const WEAPONS = [
     muzzle: 45,
     muzzleY: -0.8,
     color: '#facc15',
+    tracer: { core: '#facc15', edge: '#6d4a00' },
   },
   {
     id: 'sniper',
@@ -147,6 +154,7 @@ export const WEAPONS = [
     muzzle: 48,
     muzzleY: -1.5,
     color: '#8fb7ff',
+    tracer: { core: '#8fb7ff', edge: '#173a7a' },
   },
   {
     id: 'railgun',
@@ -170,6 +178,7 @@ export const WEAPONS = [
     muzzle: 52,
     muzzleY: -0.8,
     color: '#c084fc',
+    tracer: { core: '#c084fc', edge: '#4a1a80' },
     pierce: 2,
   },
   {
@@ -244,6 +253,7 @@ export const WEAPONS = [
     muzzle: 20,
     muzzleY: -2.2,
     color: '#ffe08a',
+    tracer: { core: '#ffe08a', edge: '#6b4500' },
   },
   {
     id: 'magnum',
@@ -267,6 +277,7 @@ export const WEAPONS = [
     muzzle: 24,
     muzzleY: -2.4,
     color: '#ffb454',
+    tracer: { core: '#ffb454', edge: '#7a3600' },
   },
   {
     id: 'pulse',
@@ -290,6 +301,7 @@ export const WEAPONS = [
     muzzle: 24,
     muzzleY: -1.4,
     color: '#c4b5fd',
+    tracer: { core: '#c4b5fd', edge: '#35267a' },
   },
   {
     id: 'leech',
@@ -313,6 +325,7 @@ export const WEAPONS = [
     muzzle: 26,
     muzzleY: -1.6,
     color: '#7dffa8',
+    tracer: { core: '#7dffa8', edge: '#0a5a2e' },
     heal: 3,
   },
   {
@@ -337,6 +350,7 @@ export const WEAPONS = [
     muzzle: 28,
     muzzleY: -0.8,
     color: '#8fe8ff',
+    tracer: { core: '#8fe8ff', edge: '#0b4a63' },
     slow: { amount: 0.4, time: 1.5 },
   },
   {
@@ -369,6 +383,29 @@ export const WEAPONS = [
 
 export const DEFAULT_PRIMARY = 'rifle';
 export const DEFAULT_SECONDARY = 'pistol';
+
+// 按主题色查弹道描边配色（子弹只带 color，网络同步也不必额外传字段）
+const TRACER_BY_COLOR = new Map(WEAPONS.filter((w) => w.tracer).map((w) => [w.color, w.tracer]));
+
+// 主题色 → 同色系深色（暗描边兜底）：压暗亮度并略微提高饱和度，保证在浅色背景上有清晰轮廓
+function deepShade(hex) {
+  const s = String(hex || '').replace('#', '');
+  const full = s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s;
+  const r = parseInt(full.slice(0, 2), 16) || 255;
+  const g = parseInt(full.slice(2, 4), 16) || 255;
+  const b = parseInt(full.slice(4, 6), 16) || 255;
+  const rr = Math.round(r * 0.22);
+  const gg = Math.round(g * 0.22);
+  const bb = Math.round(b * 0.22);
+  const h = (n) => n.toString(16).padStart(2, '0');
+  return `#${h(rr)}${h(gg)}${h(bb)}`;
+}
+
+export function tracerFor(color) {
+  const hit = TRACER_BY_COLOR.get(color);
+  if (hit) return hit;
+  return { core: color || '#ffffff', edge: deepShade(color) };
+}
 
 const BY_ID = new Map(WEAPONS.map((w, i) => [w.id, i]));
 

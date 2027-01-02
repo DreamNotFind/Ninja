@@ -3,6 +3,7 @@ import { TAU, clamp } from '../core/math.js';
 import { PILLARS, PILLAR_TOP } from '../game/world.js';
 import { raycastSolids } from '../game/combat.js';
 import { solidBounds } from '../game/geometry.js';
+import { tracerFor } from '../game/weapons.js';
 import { createBackground, drawBackdrop } from './background.js';
 import { drawNinja } from './stickman.js';
 import { drawSolid } from './solidart.js';
@@ -314,28 +315,46 @@ function hexA(hex, a) {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
-// 普通弹道拖尾
+// 普通弹道拖尾：外层柔光（深色背景发光）+ 暗色描边（浅色背景对比轮廓）+ 亮芯（沿用武器主题色）+ 弹头亮点
 function drawTracer(ctx, b, nx, ny, len, lw, glowW) {
   const tx = b.x - nx * len;
   const ty = b.y - ny * len;
+  const pal = tracerFor(b.color);
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.strokeStyle = b.color;
+  // 外层柔光：深色背景上的光晕（宽度把暗描边也算进去，保持原来的外发光范围）
+  ctx.strokeStyle = pal.core;
   ctx.globalAlpha = 0.28;
-  ctx.lineWidth = glowW;
+  ctx.lineWidth = glowW + 2.4;
   ctx.beginPath();
   ctx.moveTo(tx, ty);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
+  // 暗色描边：浅色背景上的轮廓（宽于亮芯，两边各露出约 1.2px）
+  ctx.globalAlpha = 0.95;
+  ctx.strokeStyle = pal.edge;
+  ctx.lineWidth = lw + 2.4;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  // 亮芯：原主题色
   ctx.globalAlpha = 1;
+  ctx.strokeStyle = pal.core;
   ctx.lineWidth = lw;
   ctx.beginPath();
   ctx.moveTo(tx, ty);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
+  // 弹头：白点 + 暗色外圈（浅色背景上白点也看得见）
+  const hr = Math.max(1.4, lw * 0.86);
+  ctx.fillStyle = pal.edge;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, hr + 1.3, 0, TAU);
+  ctx.fill();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(b.x, b.y, Math.max(1.4, lw * 0.86), 0, TAU);
+  ctx.arc(b.x, b.y, hr, 0, TAU);
   ctx.fill();
   ctx.restore();
 }
@@ -634,11 +653,23 @@ function drawBullets(ctx, match, time = 0) {
     }
 
     if (kind === 'cryo') {
+      const pal = tracerFor(b.color);
       ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(Math.atan2(b.vy, b.vx));
+      ctx.globalAlpha = 0.95;
+      // 暗色描边菱形（浅色背景保证清晰轮廓）
+      ctx.fillStyle = pal.edge;
+      ctx.beginPath();
+      ctx.moveTo(9.8, 0);
+      ctx.lineTo(0, -3.8);
+      ctx.lineTo(-7.4, 0);
+      ctx.lineTo(0, 3.8);
+      ctx.closePath();
+      ctx.fill();
+      // 冰晶主体：原主题色
       ctx.globalAlpha = 0.92;
-      ctx.fillStyle = b.color;
+      ctx.fillStyle = pal.core;
       ctx.beginPath();
       ctx.moveTo(8, 0);
       ctx.lineTo(0, -2.8);
