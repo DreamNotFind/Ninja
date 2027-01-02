@@ -434,3 +434,24 @@ export function weaponDps(w) {
   const sustain = ((w.damage * (w.pellets || 1) + (w.explode ? w.explode.damage : 0)) * shots) / cycleTime;
   return { direct, burst, sustain };
 }
+
+// 理论击杀时间（TTK，武器库展示用）：满血 100 点目标，从第一发命中到击杀的时间（首发 t=0，未计换弹 / 飞行时间）
+// - 躯干：多弹丸按全部命中、火箭按直击 + 爆心爆风、刺网只算直击、喷火只算直接灼焰（不含后续燃烧 / 刺网持续割伤）
+// - 爆头：全部命中头部（伤害 × 爆头倍率；爆头倍率为 1 的火箭不变）
+export const TTK_TARGET_HP = 100; // 与 match.js 的 MAX_HP 一致
+export function weaponTtk(w) {
+  const pellets = w.pellets || 1;
+  const shotBody = w.explode ? w.damage + w.explode.damage : w.damage * pellets;
+  const shotHead = w.explode ? shotBody : shotBody * (w.headshot || 1);
+  const shots = Math.max(1, Math.ceil(TTK_TARGET_HP / shotBody));
+  const headShots = Math.max(1, Math.ceil(TTK_TARGET_HP / shotHead));
+  const iv = w.interval || 0;
+  return {
+    body: (shots - 1) * iv, // 躯干击杀时间（秒）
+    head: (headShots - 1) * iv, // 全部爆头击杀时间（秒）
+    shots, // 躯干击杀所需发数
+    headShots, // 全部爆头击杀所需发数
+    shotBody, // 单发（全部弹丸 / 直击 + 爆风）躯干伤害
+    shotHead, // 单发（全部弹丸 / 直击 + 爆风）爆头伤害
+  };
+}

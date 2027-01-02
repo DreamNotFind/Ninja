@@ -1,6 +1,6 @@
 // 武器卡片共用：枪械贴图 canvas 与数据文案（阵亡选枪面板、ESC 武器库共用）
 import { drawGunIcon } from '../render/gun.js';
-import { weaponDps } from '../game/weapons.js';
+import { weaponDps, weaponTtk, TTK_TARGET_HP } from '../game/weapons.js';
 
 const DPR = 2; // 贴图按 2x 绘制，缩到 CSS 尺寸后依然清晰
 
@@ -32,8 +32,19 @@ export function cardMeta(w) {
 // 武器库用的详细数据行（label 名称 / value 显示值 / hint 鼠标悬停说明 / hot 高亮）
 export function weaponStatRows(w) {
   const { direct, burst, sustain } = weaponDps(w);
+  const ttk = weaponTtk(w);
   const rpm = 60 / w.interval;
   const spreadDeg = (w.spread * 180) / Math.PI;
+  // 理论 TTK：一击必杀时显示「0 s（1 发）」，否则显示从首发命中的击杀耗时
+  const ttkValue = ttk.shots <= 1 ? '0 s（1 发）' : `${ttk.body.toFixed(2)} s`;
+  const ttkHow = w.explode
+    ? `直击 + 爆心爆风 ${ttk.shotBody} 点`
+    : w.net
+      ? `只算直击 ${w.damage} 点（刺网持续割伤不计入）`
+      : w.pellets > 1
+        ? `${w.pellets} 颗全中 ${ttk.shotBody} 点`
+        : `每发 ${w.damage} 点`;
+  const ttkHint = `满血 ${TTK_TARGET_HP} 点目标、${ttkHow}：躯干 ${ttk.shots} 发 ≈ ${ttk.body.toFixed(2)} s；全部爆头 ${ttk.headShots} 发 ≈ ${ttk.head.toFixed(2)} s（首发即命中，未计换弹 / 飞行时间；燃烧、刺网等持续伤害不计入）`;
   const rows = [
     {
       label: '伤害',
@@ -58,6 +69,12 @@ export function weaponStatRows(w) {
       label: '理论 DPS',
       value: (w.explode ? burst : direct).toFixed(1),
       hint: w.explode ? '直击 + 爆心爆风全中的每秒伤害（未计换弹）' : w.net ? '直击命中的每秒伤害（未计刺网持续割伤与换弹）' : '全部命中时每秒伤害（未计换弹）',
+    },
+    {
+      label: '理论 TTK',
+      value: ttkValue,
+      hint: ttkHint,
+      hot: true,
     },
   ];
 
